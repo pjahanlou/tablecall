@@ -176,6 +176,19 @@ def say(r, text):
     r.say(text, voice=os.getenv("VOICE", "Polly.Joanna-Neural"), language="en-US")
 
 
+def introduction(place_id, number_of_questions):
+    """The exact opening shown for approval. The divider separates the keypad prompt."""
+    place = PLACES[place_id]["name"]
+    quantity = ("one question", "two questions", "three questions", "four questions")[number_of_questions - 1]
+    return (
+        f"Hi, this is Tablecall’s automated assistant, calling {place} for a diner. "
+        f"Could I ask {quantity} about a food allergy? "
+        "We use Twilio to transcribe your answers and share them privately with the diner for seven days. "
+        "We don’t record audio. |If you work here and agree, press one. "
+        "Otherwise, you can hang up. Press nine to stop future calls."
+    )
+
+
 def bye(text=""):
     r = VoiceResponse()
     if text:
@@ -242,6 +255,11 @@ def uncertain(s):
     if (
         len(s.split()) < 3
         or re.search(
+            r"\b(?:no (?:chance|possibility|danger)|100 (?:percent|per cent)|one hundred percent|shouldn.t be|never a problem|completely free|could change|can change|we.ll (?:do our best|try)|can.t promise|no way to be sure|unsure|it.s (?:ok|okay)|will be (?:ok|okay))\b|100\s*%",
+            s,
+            re.I,
+        )
+        or re.search(
             r"\b(?:we can (?:do|handle|manage) (?:it|that)|absolutely|totally|of course|allergen[ -]?free|no (?:worries|issues?|concerns?|risk)|you.re good|you.ll be|don.t worry|depends? on|have no (?:information|clue)|not familiar|hard to say|would have to|no way to|no guarantees?|not confident|i.d say|won.t promise|can.t remember|to my knowledge|it varies|can vary|most of the time|it.s okay|almost always|probably|unconfirmed|possible|occasionally|not 100|don.t remember|don.t recall|not aware|need to check|not quite sure|i suppose|no promises)\b",
             s,
             re.I,
@@ -263,12 +281,19 @@ def uncertain(s):
 
 def usable(s, confidence):
     # The transcript is never used to infer safety. Don't display low quality or potentially personal text.
+    # Keep the privacy check for e.g. "contact me" without rejecting "cross-contact".
+    screened = re.sub(
+        r"\bcross[\s‐‑–-]+contact\b(?!\W+(?:me|him|her|them|us|info\w*|number|details|via)\b)",
+        "crosscontact",
+        s,
+        flags=re.I,
+    )
     return (
         0.85 <= confidence <= 1
         and 1 <= len(s) <= 260
         and not re.search(
             r"\b(?:contact|reach me|reach (?:him|her|us) at|ask for|address|cellphone|my (?:number|mobile)|i go by|name is|speaking here|this is (?!a\b|an\b|the\b|our\b)|(?:at|dot) (?:com|net|org|gmail|hotmail|yahoo|outlook)|(?:i.m|i am) (?!a\b|an\b|the\b|not\b|unsure\b|sure\b|certain\b|sorry\b|afraid\b|unable\b|checking\b|pretty\b|just\b|going\b|looking\b|happy\b))",
-            s,
+            screened,
             re.I,
         )
         and not re.search(
@@ -317,7 +342,7 @@ def clarification(question, allergens):
         if not all(mentioned(word) for word in words):
             return "This reply may not address every allergy. Check each ingredient with staff."
     elif question["topic"] == "accommodations" and not re.search(
-        r"\b(can|unable|able|without|omit|leave|alternative|swap|instead|substitut\w*|prepare\w*|replace\w*|remove\w*|separate\w*|option\w*|offer\w*)\b",
+        r"\b(without|omit\w*|leave|alternative\w*|swap\w*|instead|substitut\w*|prepare\w*|replace\w*|remove\w*|separate\w*|option\w*|offer\w*|hold the|skip|on the side|fresh|change|different|dedicated|clean\w*|wash\w*)\b",
         t,
     ):
         return "The changes the kitchen can make are still unclear."
@@ -366,17 +391,9 @@ def handle(store, key, event, form, now=None):
             return save("talking", ask(key, p, step, text, keys, pause))
 
         def permission(pause=0):
-            place = PLACES[row["place"]]["name"]
-            how_many = ("a question", "two questions", "three questions", "four questions")[
-                len(p["questions"]) - 1
-            ]
             return prompt(
                 "consent",
-                f"Hi, this is Tablecall’s automated assistant, calling {place} for a diner. "
-                f"Could I ask {how_many} about a food allergy? "
-                "We use Twilio to transcribe your answers and share them privately with the diner for seven days. "
-                "We don’t record audio. |If you work here and agree, press one. "
-                "Otherwise, you can hang up. Press nine to stop future calls.",
+                p.get("opening") or introduction(row["place"], len(p["questions"])),
                 True,
                 pause,
             )

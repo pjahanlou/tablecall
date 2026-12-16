@@ -112,7 +112,17 @@ def availability(c, s, now):
 
 
 def sign(store, owner, s, r, due, expires):
-    return store.digest("review", owner, s.model_dump(), questions(s), r["number"], r["verified"], due, expires)
+    return store.digest(
+        "review",
+        owner,
+        s.model_dump(),
+        questions(s),
+        calls.introduction(s.place, len(s.topics)),
+        r["number"],
+        r["verified"],
+        due,
+        expires,
+    )
 
 
 def create_app(store=None, run_worker=True):
@@ -281,6 +291,7 @@ def create_app(store=None, run_worker=True):
             exp = now + 600
             token = f"{due}.{exp}." + sign(store, owner, selection, r, due, exp)
             result.update(token=token, due=due, source=r["source"], number=r["number"], verified=r["verified"])
+            result["opening"] = calls.introduction(selection.place, len(selection.topics)).replace("|", "")
             return result
 
     @app.post("/api/requests")
@@ -319,6 +330,7 @@ def create_app(store=None, run_worker=True):
             p = dict(
                 **s.model_dump(),
                 questions=questions(s),
+                opening=calls.introduction(s.place, len(s.topics)),
                 number=r["number"],
                 source=r["source"],
                 verified=r["verified"],

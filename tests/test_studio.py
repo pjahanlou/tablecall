@@ -538,3 +538,46 @@ def test_export_protects_existing_output_and_incomplete_batches(store, tmp_path)
         package(store, DAY1, tmp_path)
     with pytest.raises(ig.Problem, match="finished encodes"):
         package(store, DAY1, tmp_path / "new-export")
+
+
+def test_instagram_login_disclosure_and_single_publish_path(store, monkeypatch):
+    for k, v in {
+        "IG_USERNAME": "tablecall_test",
+        "IG_USER_ID": "12121",
+        "IG_ACCESS_TOKEN": "test-profile",
+        "PUBLIC_ORIGIN": "https://tablecall.invalid",
+    }.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("IG_VERSION", raising=False)
+    monkeypatch.delenv("IG_PUBLISH_EDGE", raising=False)
+    sent = []
+
+    def api(method, url, **kw):
+        if method == "GET":
+            assert url == "https://graph.instagram.com/v27.0/me"
+            return httpx.Response(
+                200,
+                json={
+                    "user_id": "12121",
+                    "username": "tablecall_test",
+                    "account_type": "CREATOR",
+                    "website": "https://different.invalid/ig",
+                },
+            )
+        sent.append((url, kw["data"]))
+        return httpx.Response(200, json={"id": "65432"})
+
+    monkeypatch.setattr(httpx, "request", api)
+    g = ig.Instagram(store)
+    with pytest.raises(ig.Problem, match="website"):
+        g.preflight("https://tablecall.invalid/media/movie.mp4")
+    assert sent == []
+    mid = g.container("https://tablecall.invalid/media/movie.mp4", "test")
+    assert g.publish(mid) == "65432"
+    assert len(sent) == 2 and sent[0][0].endswith("/12121/media")
+    assert sent[0][1]["is_ai_generated"] == "true"
+    assert sent[1] == ("https://graph.instagram.com/v27.0/12121/mediapublish", {"creation_id": mid})
+    monkeypatch.setenv("IG_PUBLISH_EDGE", "unexpected")
+    with pytest.raises(ig.Problem, match="publishing path"):
+        ig.Instagram(store)
+    assert len(sent) == 2

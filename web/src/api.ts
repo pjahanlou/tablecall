@@ -65,6 +65,7 @@ export type Review = {
   number?: string;
   verified?: number;
   due?: number;
+  opening?: string;
 };
 export type Receipt = Review & {
   id: string;

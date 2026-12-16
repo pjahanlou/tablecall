@@ -12,7 +12,7 @@ export GIT_DIR="$repo"
 export GIT_WORK_TREE="$PWD/web/guide"
 cd "$GIT_WORK_TREE"
 git read-tree --empty
-git add -- .nojekyll index.html assets art directory.json phone.svg licenses
+git add -- .nojekyll index.html assets art directory.json phone.svg licenses guide-sw.js manifest.webmanifest brand
 tree=$(git write-tree)
 prior=$(git ls-remote origin refs/heads/gh-pages | cut -f1)
 if [ -n "$prior" ]; then

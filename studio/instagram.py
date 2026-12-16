@@ -72,10 +72,15 @@ class Instagram:
         profile = store.digest("instagram-account", self.uid, self.name)
         if read_setting(store, "studio-account") not in (None, profile):
             raise Problem("This volume belongs to another Instagram profile. Publishing blocked.")
-        v = os.getenv("IG_VERSION", "v24.0")
+        v = os.getenv("IG_VERSION", "v27.0")
         if not re.fullmatch("v[0-9]{2}\\.[0-9]", v):
             raise Problem("Invalid Graph API version")
         self.api = GRAPH + "/" + v
+        # Meta's IG-only SDK uses /mediapublish. Keep a reviewed API spelling configurable,
+        # never try both endpoints when a POST has an ambiguous outcome.
+        self.edge = os.getenv("IG_PUBLISH_EDGE", "mediapublish")
+        if self.edge not in {"mediapublish", "media_publish"}:
+            raise Problem("Invalid Instagram publishing path")
         self.token = os.environ["IG_ACCESS_TOKEN"]
         self.binding = store.digest(self.uid, self.token)
         now = now or int(time.time())
@@ -101,11 +106,12 @@ class Instagram:
                 raise Problem("Token refresh failed")
             self.token = obj["access_token"]
             data.update(token=self.token, refresh=now + min(30 * DAY, int(obj["expires_in"] * 0.65)))
-        account = self._call("GET", "/me", params={"fields": "user_id,username,account_type"})
+        account = self._call("GET", "/me", params={"fields": "user_id,username,account_type,website"})
         if str(account.get("user_id")) != self.uid or str(account.get("username", "")).lower() != self.name:
             raise Problem("Instagram account mismatch. Publishing blocked.")
         if account.get("account_type") not in {"BUSINESS", "MEDIA_CREATOR", "CREATOR"}:
             raise Problem("Could not verify a professional account. Publishing blocked.")
+        self.website = str(account.get("website") or "").strip().rstrip("/")
         # Keep the ledger bound to one identity. A replacement token for the same profile is allowed.
         with store.db(True) as c:
             c.execute("INSERT OR IGNORE INTO runtime VALUES('studio-account',?)", (profile,))
@@ -136,6 +142,8 @@ class Instagram:
     def preflight(self, url):
         if not re.fullmatch("https://[a-zA-Z0-9.-]+", origin()):
             raise Problem("Missing public HTTPS origin")
+        if self.website and self.website != origin() + "/ig":
+            raise Problem("Profile website differs from the confirmed landing page. Publishing blocked.")
         try:
             health = httpx.get(origin() + "/health", timeout=15)
             if not health.is_success or not health.json()["worker"]:
@@ -160,6 +168,7 @@ class Instagram:
             "caption": caption,
             "share_to_feed": "true",
             "thumb_offset": "1000",
+            "is_ai_generated": "true",
         }
         return require_id(self._call("POST", "/" + self.uid + "/media", data=data).get("id"))
 
@@ -168,7 +177,7 @@ class Instagram:
 
     def publish(self, key):
         return require_id(
-            self._call("POST", "/" + self.uid + "/media_publish", data={"creation_id": require_id(key)}).get("id")
+            self._call("POST", "/" + self.uid + "/" + self.edge, data={"creation_id": require_id(key)}).get("id")
         )
 
     def details(self, mid, code):

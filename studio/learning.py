@@ -14,6 +14,9 @@ METRICS = (
     "ig_reels_avg_watch_time",
     "ig_reels_video_view_total_time",
     "reels_skip_rate",
+    "profile_visits",
+    "follows",
+    "link_clicks",
 )
 
 
@@ -185,7 +188,7 @@ def insights(rows, now=None):
         "comparator": None,
         "evidence": [],
         "reason": "No comparable evidence yet. Vary openings and subjects. Require two hooks with two Reels each across formats, 100+ reached per Reel and a 24h follow-up.",
-        "limits": "Descriptive, not causal. Average watch includes replays, not a retention curve. Optional codes undercount and can be shared. Counts refer to events, not unique people. Missing means unavailable.",
+        "limits": "These comparisons cannot establish cause. Average watch includes replays. Optional codes can be shared or skipped. Counts describe events and can include repeat users. Missing means unavailable.",
     }
     # Small first-day differences can direct replication, never a declaration of a winner.
     early = [

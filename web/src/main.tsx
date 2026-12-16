@@ -20,6 +20,7 @@ import {
   Instagram,
   PhoneOff,
   BookOpen,
+  Smartphone,
 } from "lucide-react";
 import {
   api,
@@ -43,6 +44,17 @@ type Panel =
   | { name: "ask"; place: Place }
   | { name: "result"; id: string };
 const path = guide ? "/" : location.pathname;
+const nextCall = (when: number) => {
+  if (when < Date.now() / 1000 + 60) return "Taking calls";
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "America/Los_Angeles",
+  })
+    .format(when * 1000)
+    .replace(",", "");
+};
 const tidy = (s: string) =>
   s
     .toLowerCase()
@@ -50,11 +62,15 @@ const tidy = (s: string) =>
     .replace(/\p{Diacritic}/gu, "")
     .replace(/['’]/g, "")
     .replace(/[^a-z0-9]/g, " ");
-const read = <T,>(name: string, fallback: T): T => {
+const savedKey = "tablecall.favorites.v1";
+const readFavorites = (): string[] => {
   try {
-    return JSON.parse(localStorage.getItem(name) || "null") ?? fallback;
+    const value = JSON.parse(localStorage.getItem(savedKey) || "null");
+    return Array.isArray(value)
+      ? value.filter((id) => typeof id === "string").slice(0, 100)
+      : [];
   } catch {
-    return fallback;
+    return [];
   }
 };
 function Brand() {
@@ -71,7 +87,7 @@ function App() {
     [receipts, setReceipts] = useState<Receipt[]>([]);
   const [q, setQ] = useState(""),
     [area, setArea] = useState("All areas"),
-    [saved, setSaved] = useState<string[]>(() => read("saved", [])),
+    [saved, setSaved] = useState<string[]>(readFavorites),
     [onlySaved, setOnlySaved] = useState(false),
     [limit, setLimit] = useState(12),
     [onlyAvailable, setOnlyAvailable] = useState(false);
@@ -85,6 +101,7 @@ function App() {
   const [reel, setReel] = useState(""),
     [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState("");
+  const [offlineGuide, setOfflineGuide] = useState(false);
   const [shortlist, setShortlist] = useState<Shortlist>();
   const input = useRef<HTMLInputElement>(null),
     dialog = useRef<HTMLDialogElement>(null);
@@ -112,7 +129,9 @@ function App() {
   async function load() {
     setError("");
     try {
-      setData(await api<Data>("bootstrap"));
+      const current = await api<Data>("bootstrap");
+      setData(current);
+      if (!current.places.some((p) => p.available)) setOnlyAvailable(false);
       if (!guide) await refresh();
     } catch (e) {
       setError(message(e));
@@ -120,6 +139,13 @@ function App() {
   }
   useEffect(() => {
     void load();
+    if (guide && !window.localGuide && "serviceWorker" in navigator) {
+      void navigator.serviceWorker
+        .register(base + "guide-sw.js", { scope: base, updateViaCache: "none" })
+        .then(() => navigator.serviceWorker.ready)
+        .then(() => setOfflineGuide(true))
+        .catch(() => {}); // The online guide still works in restricted browsers.
+    }
     const shortcut = (e: KeyboardEvent) => {
       if (
         e.key === "/" &&
@@ -153,7 +179,9 @@ function App() {
     };
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("pageshow", restored);
+    const timer = window.setInterval(resume, 60000);
     return () => {
+      window.clearInterval(timer);
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("pageshow", restored);
     };
@@ -181,7 +209,8 @@ function App() {
       : [...saved, id];
     setSaved(next);
     try {
-      localStorage.setItem("saved", JSON.stringify(next));
+      if (next.length) localStorage.setItem(savedKey, JSON.stringify(next));
+      else localStorage.removeItem(savedKey);
     } catch {
       announce("Saved until you close this page.");
     }
@@ -265,7 +294,7 @@ function App() {
             </h1>
             <p>
               {available
-                ? "Choose a restaurant. We’ll ask staff about ingredients and cross-contact, and show you what they said."
+                ? "Choose a participating restaurant. We’ll ask about ingredients and cross-contact, then show you what staff confirmed."
                 : "Choose a restaurant and build a list of questions about ingredients and cross-contact."}
             </p>
           </div>
@@ -319,6 +348,15 @@ function App() {
             )}
           </div>
           <div className="filters" role="group" aria-label="Filter restaurants">
+            {available > 0 && (
+              <button
+                className="pill callable"
+                aria-pressed={onlyAvailable}
+                onClick={() => setOnlyAvailable(!onlyAvailable)}
+              >
+                <PhoneCall size={16} /> Taking calls ({available})
+              </button>
+            )}
             {areas.map((a) => (
               <button
                 key={a}
@@ -332,15 +370,6 @@ function App() {
                 {a}
               </button>
             ))}
-            {available > 0 && (
-              <button
-                className="pill"
-                aria-pressed={onlyAvailable}
-                onClick={() => setOnlyAvailable(!onlyAvailable)}
-              >
-                <PhoneCall size={16} /> Taking calls
-              </button>
-            )}
             <button
               className="pill saved"
               aria-pressed={onlySaved}
@@ -363,7 +392,7 @@ function App() {
                 >
                   <Info size={15} />
                   {available
-                    ? available + " taking calls"
+                    ? "How calls work"
                     : guide
                       ? "Question guide only"
                       : "Calls not yet available"}
@@ -385,9 +414,12 @@ function App() {
                           loading="lazy"
                         />
                         {p.available && (
-                          <span className="open">
+                          <span
+                            className="open"
+                            aria-label={"Call window · " + when(p.available)}
+                          >
                             <PhoneCall size={13} />
-                            Taking calls
+                            {nextCall(p.available)}
                           </span>
                         )}
                       </div>
@@ -513,7 +545,9 @@ function App() {
           {panel?.name === "ask" && data && (
             <Ask
               key={panel.place.id}
-              p={panel.place}
+              p={
+                data.places.find((p) => p.id === panel.place.id) ?? panel.place
+              }
               allergens={data.allergens}
               shortlist={shortlist}
               reuse={setShortlist}
@@ -608,13 +642,21 @@ function App() {
                     Pick the allergy, choose a dish or the whole kitchen and
                     review your questions. Copy them to use with staff.
                   </Step>
+                  {offlineGuide && (
+                    <Step icon={<Smartphone />} title="Ready offline">
+                      Reopen this guide in the same browser to make a new list
+                      without a signal. Use your browser’s Add to Home Screen
+                      option for faster access. Maps and source links need a
+                      connection.
+                    </Step>
+                  )}
                 </>
               ) : (
                 <>
                   <Step icon={<ChefHat />} title="Pick a kitchen">
-                    Search by name or cuisine. Directory listings are leads, not
-                    endorsements. Only restaurants that agree to calls can
-                    receive one.
+                    Search by name or cuisine. Filter by “Taking calls” to find
+                    participating restaurants. Call times are in San Francisco
+                    time. Other listings can help you make a question list.
                   </Step>
                   <Step icon={<BookOpen />} title="Make it specific">
                     Choose the allergy and a dish or the whole kitchen. Review
@@ -664,6 +706,14 @@ function App() {
                     you copy questions, other apps may be able to read your
                     clipboard.
                   </p>
+                  {offlineGuide && (
+                    <p>
+                      This browser stores a copy of the public guide and its
+                      directory for offline use. The copy contains no personal
+                      choices. Clearing site data removes the copy and
+                      favorites.
+                    </p>
+                  )}
                   <p>
                     When hosted on GitHub Pages, GitHub can log page and file
                     requests. Map and source links open external sites. The

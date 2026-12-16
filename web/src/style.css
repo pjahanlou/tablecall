@@ -260,6 +260,11 @@ kbd {
 .saved {
   margin-left: auto;
 }
+.pill.callable[aria-pressed="false"] {
+  background: #fff0e4;
+  color: #a52d15;
+  border-color: #e9b3a1;
+}
 .count,
 .desc,
 .row {
@@ -973,6 +978,9 @@ legend {
     font-size: 11px;
     bottom: 7px;
     left: 7px;
+    padding: 5px 7px;
+    max-width: calc(100% - 14px);
+    line-height: 1.2;
   }
   .count {
     margin-bottom: 14px;
@@ -1082,6 +1090,20 @@ legend {
 }
 .record p {
   font-size: 13px;
+}
+.record.opening {
+  margin: 12px 0;
+  padding: 5px 0;
+  font-size: 15px;
+}
+.record.opening summary {
+  font-weight: 650;
+  padding: 10px 0;
+  color: var(--ink);
+}
+.record.opening p {
+  font-size: 15px;
+  line-height: 1.5;
 }
 .inbox,
 .repeat {

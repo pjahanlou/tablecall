@@ -141,3 +141,51 @@ def test_memory_only_choices_and_card(url):
         assert p.get_by_role("button", name="Peanuts", exact=True).get_attribute("aria-pressed") == "false"
         assert not p.get_by_label("Shared fryers & cooking oil").is_checked()
         b.close()
+
+
+def test_public_guide_offline_without_private_storage(url):
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
+        p = b.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+        p.set_default_timeout(8000)
+        p.goto(url)
+        p.wait_for_function("navigator.serviceWorker.controller !== null")
+        p.locator(".hamburger").click()
+        p.locator("dialog").get_by_text("How it works", exact=True).click()
+        p.get_by_text("Ready offline", exact=True).wait_for()
+        p.keyboard.press("Escape")
+        assert p.evaluate("navigator.serviceWorker.getRegistration().then(r => r.scope)") == url
+        assert p.evaluate('document.querySelector("link[rel=manifest]").href') == url + "manifest.webmanifest"
+        # Simulate an unrelated app sharing the Pages origin. Neither its data nor APIs belong to us.
+        p.evaluate("localStorage.setItem('saved','{}')")
+        p.locator(".like").first.click()
+        p.locator(".restaurant").first.click()
+        p.get_by_text("Tree nuts", exact=True).click()
+        p.get_by_text("Specific dish").click()
+        p.locator("#dish").fill("unlisted private special")
+        p.get_by_text("Reuse these allergies", exact=False).click()
+        p.get_by_text("Review questions").click()
+        p.get_by_text("Show questions to staff").click()
+        assert "unlisted private special" in p.locator(".staffcard").text_content()
+        p.context.set_offline(True)
+        p.reload()
+        p.locator(".restaurant").first.wait_for()
+        assert p.locator(".count h2").inner_text() == "100 restaurants"
+        assert p.locator(".like").first.get_attribute("aria-pressed") == "true"
+        assert p.evaluate("localStorage.saved") == "{}"
+        p.locator(".restaurant").first.click()
+        assert "unlisted private special" not in p.locator("dialog").inner_text()
+        assert p.get_by_role("button", name="Tree nuts", exact=True).get_attribute("aria-pressed") == "false"
+        p.get_by_text("Peanuts", exact=True).click()
+        p.get_by_text("Review questions").click()
+        p.get_by_text("Show questions to staff").click()
+        assert "Peanuts" in p.locator(".staffcard").inner_text()
+        for suffix in ("directory.json?allergy=private", "../api/requests", "api/requests", "../"):
+            assert not p.evaluate("s=>fetch(s).then(()=>true,()=>false)", suffix)
+        keys = p.evaluate("""async()=> (await (await caches.open((await caches.keys())[0])).keys())
+          .map(q=>q.url)""")
+        assert url in keys and url + "directory.json" in keys and url + "brand/app-512.png" in keys
+        assert all(k.startswith(url) and "?" not in k and "/api/" not in k for k in keys)
+        assert "unlisted private" not in p.evaluate("JSON.stringify(localStorage)+JSON.stringify(sessionStorage)")
+        assert not p.locator("img").first.evaluate("el=>el.naturalWidth===0")
+        b.close()

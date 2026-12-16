@@ -147,6 +147,9 @@ def overview(store):
         avg = data["ig_reels_avg_watch_time"]
         content.append(metric("Avg watch", round(avg / 1000, 2) if avg is not None else None, " s"))
         content.append(metric("Skip rate · API", data["reels_skip_rate"]))
+        content.append(metric("Profile visits", data["profile_visits"]))
+        content.append(metric("Follows", data["follows"]))
+        content.append(metric("Link clicks · API", data["link_clicks"]))
         content.append(metric("Watch / length", percentage(report["avg_watch_over_length"])))
         content.append(metric("Visits / reach", percentage(report["visits_per_reach"])))
         for label, key in (

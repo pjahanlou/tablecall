@@ -29,6 +29,12 @@ def main():
     if a.action == "account":
         g = Instagram(s)
         print("Authenticated account @" + g.name + " · publishing switch " + ("on" if publishing() else "off"))
+        from tablecall.calls import origin
+
+        print(
+            "Profile website · "
+            + ("not reported" if not g.website else "matches /ig" if g.website == origin() + "/ig" else "mismatch")
+        )
         return
     if a.action == "links":
         print(json.dumps(public_links(s), indent=2))

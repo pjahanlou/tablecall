@@ -355,7 +355,15 @@ export function Ask({
       </details>
       {!review ? (
         <>
-          {!p.available && (
+          {p.available ? (
+            <p className="note">
+              <Clock3 size={18} />
+              {p.available < Date.now() / 1000 + 60
+                ? "We can try one call now."
+                : "Next call window · " + when(p.available) + "."}{" "}
+              You’ll review the questions first.
+            </p>
+          ) : (
             <p className="note">
               <Info size={18} />
               {guide ? (
@@ -453,7 +461,9 @@ export function Ask({
                 <span className="fine">
                   No personal details.{" "}
                   {p.available
-                    ? "Only listed items can be read over the phone."
+                    ? p.dishes.length
+                      ? "Only listed items can be read over the phone."
+                      : "This location accepts whole-kitchen calls. You can copy a list for any dish."
                     : "We’ll use this wording in your questions."}
                 </span>
               </>
@@ -517,6 +527,16 @@ export function Ask({
                   : "around " + when(review.due)}
                 . Check My requests in this browser for updates.
               </div>
+              {review.opening && (
+                <details className="record opening">
+                  <summary>How the call starts</summary>
+                  <p>“{review.opening}”</p>
+                  <p>
+                    We ask for a role only. Staff can skip any question. We read
+                    answers back before sharing confirmed wording.
+                  </p>
+                </details>
+              )}
               <label className="check agree">
                 <input
                   type="checkbox"
@@ -597,7 +617,7 @@ const explain: Record<string, string> = {
     "There are gaps or uncertain answers. Check the open questions directly with the kitchen.",
   answered:
     "These are speech transcripts that staff confirmed during a readback. They can still be wrong or incomplete.",
-  cancelled: "You cancelled before we dialed.",
+  cancelled: "Cancelled before dialing. No call was placed.",
 };
 export function Result({
   r,

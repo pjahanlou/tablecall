@@ -31,6 +31,16 @@ pytest -q tests/test_studio.py
 
 Review the changed lines by listening to the mix, especially food names, negatives and unfamiliar words. The script rejects overlong cues. It never trains on an individual or synthesizes real restaurant answers. Voiceover is disclosed in the captions. Confirm current platform labeling, music and disclosure rules in the actual professional account before launch.
 
+## Checking the whole rotation
+
+Run the following with the production image on Linux. Use a fresh disposable container with no mounts or secret values. The check refuses an existing data directory and requires isolated networking. It uses a single logical CPU and produces nine consecutive batches, one for each date on a fixed test calendar. It validates each movie and probes the local health and directory endpoints during production.
+
+~~~sh
+docker run --rm --network none -e CALLS_ENABLED=no -e PUBLISH_ENABLED=no -e STUDIO_ENABLED=no tablecall:local python -m ops.check_rotation > rotation.json
+~~~
+
+This check measures rendering and serving together. Health and latency numbers belong to the test machine. RSS is a sample of process memory that can double-count shared pages or miss spikes. Verify the memory limit on the intended host. Daily scheduling, publishing, user activity, speech and Instagram Insights each need their own verification.
+
 ## Reading the evidence
 
 A public link requires a media ID, Reel type, matching account and caption code. Signed-out playback is verified separately. A visible view count is not first-party attribution. The /ig page offers recent published titles or manual code entry and a prominent skip button. Count card opens, completed clipboard writes and share-sheet actions as product use signals. A share action cannot prove delivery or consumption by its recipient. No ad identifiers, health details, staff replies or contact matching are sent to Instagram.

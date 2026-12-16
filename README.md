@@ -14,7 +14,9 @@ ops/build-guide.sh
 pytest -q tests/test_guide.py
 ```
 
-The tests require Chromium. Set CHROMIUM to its executable if it isn't /usr/bin/chromium. The generated web/guide directory is for the /tablecall/ path and contains no server credentials, call history or restaurant numbers. The guide is a separate build from the phone service. Favorites stay in browser storage. Choices are processed on device in the guide. Reuse choices in one tab, copy a list or show the kitchen a large-text card. Run `python -m ops.offline /tmp/Tablecall.html` with the environment activated for the single-file edition.
+The guide build and browser tests require Chromium. Set CHROMIUM to its executable if it isn't /usr/bin/chromium. The generated web/guide directory is for the /tablecall/ path and contains no server credentials, call history or restaurant numbers. The guide is a separate build from the phone service. Favorites stay in browser storage. Choices are processed on device in the guide. Reuse choices in one tab, copy a list or show the kitchen a large-text card. Run `python -m ops.offline /tmp/Tablecall.html` with the environment activated for the single-file edition.
+
+The public guide supports Add to Home Screen on compatible browsers. Open **How it works** and look for **Ready offline** after the first visit. Reopen the canonical guide URL in that browser to prepare questions without a connection. Offline access lasts until browser storage is cleared or evicted. External maps and sources need a connection. Only release files with matching SHA-256 hashes are precached. The worker ignores private routes, query strings and generated questions. Close all guide tabs to allow a new worker to replace an old one. The diner service never registers this worker.
 
 ## Directory provenance
 

@@ -361,6 +361,16 @@ def test_generic_assurances_and_contacts():
         assert not calls.usable(private, 0.97)
 
 
+def test_cross_contact_and_generic_reassurances():
+    for term in ("cross-contact", "CROSS CONTACT", "cross‑contact", "crosscontact"):
+        assert calls.usable(f"test keyword {term}", 0.95)
+        assert not calls.usable(f"{term}, please contact me", 0.95)
+    for private in ("contact our team", "contact number", "cross contact details"):
+        assert not calls.usable(private, 0.95)
+    for phrase in ("Yes we can.", "we can try", "there's no chance", "100% certain", "we’ll do our best"):
+        assert calls.clarification(dict(text=phrase, topic="accommodations"), ["Peanuts"])
+
+
 def test_provider_status_and_price_are_separate(live, store, monkeypatch):
     key = start(live, store)
     turn(live, key, 3, "test only phrase")
@@ -627,3 +637,17 @@ def test_proof_credit_orders_and_voluntary_feedback(live, store, monkeypatch, or
     assert ops.audit(store)["optional_feedback_on_visible_receipts"] is None
     assert live.post(url + "delete", json={}).is_success
     assert history(store)[0]["events"]["helped"] == 1
+
+
+def test_introduction_is_bound_to_the_diners_approval(live, store, monkeypatch):
+    review = live.post("/api/review", json=PICK).json()
+    assert "three questions" in review["opening"]
+    assert all(x not in review["opening"] for x in ("|", "peanuts", "Test tacos"))
+    script = calls.introduction
+    monkeypatch.setattr(calls, "introduction", lambda *args: "changed" + script(*args))
+    assert live.post("/api/requests", json={**PICK, "consent": True, "token": review["token"]}).status_code == 409
+    monkeypatch.setattr(calls, "introduction", script)
+    key = queue(live)
+    assert calls.reserve(store, NOW)
+    intro = hook(live, key, "start")
+    assert intro.find("Say").text + intro.find("Gather/Say").text == review["opening"]
