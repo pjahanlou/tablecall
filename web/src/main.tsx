@@ -89,6 +89,13 @@ function App() {
   const input = useRef<HTMLInputElement>(null),
     dialog = useRef<HTMLDialogElement>(null);
   const live = receipts.some(active);
+  const checkingLog = receipts.some(
+    (r) =>
+      r.reference &&
+      !r.provider_checked &&
+      !r.provider_disputed &&
+      Date.now() / 1000 - r.changed < 120,
+  );
   const unseen = (r: Receipt) =>
     !r.seen && !active(r) && r.status !== "cancelled";
   const updated = receipts.some(unseen);
@@ -127,15 +134,15 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
   useEffect(() => {
-    if (!live && !offline) return;
+    if (!live && !offline && !checkingLog) return;
     const timer = setInterval(
       () => {
         if (!document.hidden) void refresh();
       },
-      offline ? 10000 : 4000,
+      offline || !live ? 10000 : 4000,
     );
     return () => clearInterval(timer);
-  }, [live, offline]);
+  }, [live, offline, checkingLog]);
   useEffect(() => {
     if (guide) return;
     const resume = () => {
@@ -688,11 +695,17 @@ function App() {
                     request earlier in My requests. We retain billing totals and
                     short-lived limits to prevent unwanted calls.
                   </p>
+                  <p>
+                    Optional feedback stays with your private reply until you
+                    delete it or it expires. We never ask for an account, an
+                    order history or your medical records.
+                  </p>
                   <h3>Optional attribution</h3>
                   <p>
                     Choosing a Reel lets us count visits, question previews,
-                    card opens, copying, sharing and request outcomes for that
-                    video in aggregate. No allergy details or request
+                    card opens, copying, sharing, request outcomes and optional
+                    feedback for that video in aggregate. These counts can
+                    remain after deletion. No allergy details or request
                     identifiers go to Instagram. No ad pixels. Codes last for
                     this page session.
                   </p>

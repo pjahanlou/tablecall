@@ -1,23 +1,23 @@
-"""Check declared Instagram permalinks in a fresh public browser, without login, cookies or ad trackers of our own.
-Run on a verification machine with Chromium and access to Instagram. Never bypass a challenge or login gate.
+"""Public Instagram playback in a fresh signed-out browser with no account or access token.
+Requires development dependencies and Chromium. Never bypass a challenge or login gate.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import re
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
+from pathlib import Path
 
 from playwright.sync_api import Error, sync_playwright
 
-from tablecall.store import Store
-
-from .instagram import clean_link
-from .runtime import history
+from .instagram import Problem, clean_link
+from .links import public_links, validate
 
 
-def inspect(browser, row):
+def inspect(browser, row, username):
     link = clean_link(row["permalink"])
     result = {
         "code": row["code"],
@@ -26,62 +26,91 @@ def inspect(browser, row):
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "playback": None,
     }
-    # Failure to load is never evidence of zero views or of successful publishing.
+    # Loading a post or seeing a still image cannot demonstrate public playback.
     with browser.new_context(viewport={"width": 1280, "height": 900}) as context:
         page = context.new_page()
         try:
             response = page.goto(link, wait_until="domcontentloaded", timeout=30000)
             if not response or not response.ok:
                 return dict(result, reason="No public page response")
-            if urlsplit(page.url).path.strip("/") != urlsplit(link).path.strip("/"):
+            if clean_link(page.url).rstrip("/") != link.rstrip("/"):
                 return dict(result, reason="Redirected away from the Reel")
             canonical = page.locator('link[rel="canonical"]')
             if canonical.count() and clean_link(canonical.first.get_attribute("href")).rstrip("/") != link.rstrip(
                 "/"
             ):
                 return dict(result, reason="Different canonical link")
-            # Do not count other suggested content. Require the announced code in the same article.
-            article = page.locator("article").filter(has_text=row["code"].upper()).first
-            video = article.locator("video").first
+            # Check authorship and caption within one visible article. Ignore recommendation carousels.
+            marker = re.compile(r"\bcode\s+" + re.escape(row["code"]) + r"\b", re.I)
+            article = (
+                page.locator("article:visible")
+                .filter(has_text=marker)
+                .filter(
+                    has=page.locator(f'a[href="/{username}/"],a[href="https://www.instagram.com/{username}/"]')
+                )
+            )
+            video = article.locator("video:visible")
             video.wait_for(state="visible", timeout=15000)
-            if page.get_by_role("dialog").count():
-                return dict(result, reason="Dialog or login challenge")
+            if page.get_by_role("dialog").count() or article.count() != 1:
+                return dict(result, reason="Dialog, login or ambiguous article")
             first = video.evaluate("""async el=>{
                 el.muted=true;
                 await Promise.race([el.play(),new Promise((_,reject)=>setTimeout(()=>reject('timeout'),5000))]);
                 return el.currentTime;
             }""")
             page.wait_for_function(
-                """([el,first])=>el.readyState>=2 && el.currentTime-first>1 && el.videoWidth>0""",
+                """([el,first])=>el.isConnected && !el.paused && el.readyState>=2 && el.currentTime-first>=2 && el.videoWidth>0""",
                 arg=[video.element_handle(), first],
-                timeout=10000,
+                timeout=11000,
             )
             raw = video.evaluate(
                 "v=>({position:v.currentTime,duration:v.duration,width:v.videoWidth,height:v.videoHeight})"
             )
-            if abs(raw["duration"] - row["plan"]["seconds"]) > 1 or raw["width"] >= raw["height"]:
+            if abs(raw["duration"] - row["seconds"]) > 1 or raw["width"] >= raw["height"]:
                 return dict(result, reason="Unexpected format or duration")
+            if (
+                page.get_by_role("dialog").count()
+                or clean_link(page.url).rstrip("/") != link.rstrip("/")
+                or not video.is_visible()
+            ):
+                return dict(result, reason="Playback obscured or moved")
             return dict(result, playback=True, initial_seconds=first, **raw)
-        except (Error, ValueError, TypeError):
+        except (Error, Problem, TypeError, ValueError):
             return dict(result, reason="Could not verify signed-out playback")
 
 
-def verify(store):
-    rows = [r for r in history(store) if r["state"] == "published" and r["permalink"]][:3]
-    if not rows:
+def verify(store=None, *, manifest=None):
+    selection = validate(manifest) if manifest is not None else public_links(store)
+    if not selection["reels"]:
         return {"status": "No Instagram permalinks available", "checks": []}
+    name = selection["username"]
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
-        results = [inspect(browser, r) for r in rows]
+        results = [inspect(browser, row, name) for row in selection["reels"]]
         browser.close()
     return {
         "status": "Three publicly playable" if sum(r["playback"] is True for r in results) == 3 else "Incomplete",
+        "username": name,
         "checks": results,
+        "scope": "Visible video advanced for at least two seconds in a new signed-out browser at the recorded time. A check can contribute to platform metrics.",
     }
 
 
 if __name__ == "__main__":
-    result = verify(Store())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--links", type=Path, help="JSON from python -m studio links. Does not need a database.")
+    args = parser.parse_args()
+    try:
+        if args.links:
+            if args.links.stat().st_size > 8192:
+                raise Problem("Oversize link manifest")
+            result = verify(manifest=json.loads(args.links.read_text()))
+        else:
+            from tablecall.store import Store
+
+            result = verify(Store())
+    except (OSError, ValueError, Problem):
+        raise SystemExit("Cannot use this link export. Check the file and source.") from None
     print(json.dumps(result, indent=2))
     if result["status"] != "Three publicly playable":
         raise SystemExit(1)

@@ -41,6 +41,7 @@ pytest -q
 python -m studio draft
 python -m studio report
 python -m tablecall.ops audit
+python -m ops.readiness
 python -m ops.service
 ```
 
@@ -48,7 +49,9 @@ The default port is 3000. Check /health for the worker and directory size. To ed
 
 [Operations and live checks](docs/OPERATIONS.md) cover deployment, consent, provider access, evidence, monitoring and shutdown. [Pilot measurement](docs/PILOT.md) describes costs, attribution and decision criteria.
 
-[Restaurant invitations](docs/RESTAURANTS.md) describe one-call authorization and withdrawal. [Studio production](docs/STUDIO.md) explains the creative library, synthetic narration, data limits and quality checks. The cloud setup script needs no live account credentials.
+[Restaurant invitations](docs/RESTAURANTS.md) describe one-call authorization and withdrawal. [Studio production](docs/STUDIO.md) explains the creative library, synthetic narration, data limits and quality checks. The cloud setup script needs no live account credentials. To check the installed service without sending calls or publishing content, run `python -m ops.readiness`. Add `--remote` for HTTPS and owned line lookups once the actual host and phone credentials are in place.
+
+The private Studio dashboard exposes an evidence download with timestamped samples and next-batch choices. Use `python -m studio.export --out /tmp/tablecall-review` for an editorial review folder with the rendered clips, covers and English caption files. Choose a new directory each time.
 
 ### Boundaries
 

@@ -384,16 +384,16 @@ def test_provider_status_and_price_are_separate(live, store, monkeypatch):
 
     monkeypatch.setattr(httpx, "get", get)
     assert ops.audit(store)["provider_checked_replies_opened"] == 0
-    ops.reconcile(store)
+    ops.reconcile(store, now=NOW + 90)
     a = ops.audit(store)
     assert a["unpriced_attempts"] == 1 and a["provider_checked_replies_opened"] == 1
     assert a["recent"][0]["seconds"] == 60 and a["recent"][0]["voice_cost"] is None
     assert SID not in str(a) and TO not in str(a) and "test only phrase" not in str(a)
     body["to"] = FROM
     with pytest.raises(ValueError, match="identity"):
-        ops.reconcile(store)
+        ops.reconcile(store, now=NOW + 90)
     body.update(to=TO, price="-0.0100")
-    ops.reconcile(store)
+    ops.reconcile(store, now=NOW + 90)
     assert ops.audit(store)["voice_charges"] == [{"currency": "USD", "cost": 0.01, "n": 1, "priced": 1}]
 
 
@@ -441,3 +441,189 @@ def test_unspecified_role_and_generic_response():
     assert calls.role("Kitchen staff") == "Kitchen staff"
     for topic in PICK["topics"] + ["fryer"]:
         assert calls.clarification({"topic": topic, "text": "Sounds good to me"}, PICK["allergens"])
+
+
+def test_until_conversation_finishes_no_answer_or_role_escapes(live, store):
+    key = start(live, store)
+    turn(live, key, 3, "fixture about peanuts and tree nuts")
+    turn(live, key, 4, "Yes, that's right.")
+    waiting = live.get("/api/requests").json()[0]
+    assert waiting["status"] == "talking"
+    assert "role" not in waiting and "consent" not in waiting
+    assert all(not q.get("text") and not q.get("confirmed") for q in waiting["questions"])
+    with store.db() as db:
+        assert store.unpack(db.execute("SELECT * FROM requests").fetchone())["questions"][0]["confirmed"]
+    turn(live, key, 5, "I withdraw consent")
+    receipt = live.get("/api/requests").json()[0]
+    assert receipt["status"] == "declined"
+    with store.db() as db:
+        assert "fixture" not in str(store.unpack(db.execute("SELECT * FROM requests").fetchone()))
+    assert "fixture" not in str(receipt)
+
+
+def test_staff_can_ask_for_repeat_correct_and_skip(live, store):
+    key = start(live, store)
+    repeat = turn(live, key, 3, "Pardon?")
+    assert "Of course" in repeat.find("Gather/Say").text and "Test tacos" in repeat.find("Gather/Say").text
+    turn(live, key, 4, "first fixture to discard")
+    result = turn(live, key, 5, "Can you repeat that?")
+    assert "first fixture" in result.find("Say").text
+    assert "Test tacos" in turn(live, key, 6, "Yes, except the first part.").find("Gather/Say").text
+    turn(live, key, 7, "corrected fixture keywords peanuts and tree nuts")
+    turn(live, key, 8, "Yeah, that’s correct.")
+    turn(live, key, 9, "Can we skip that one?")
+    turn(live, key, 10, "Skip")
+    receipt = live.get("/api/requests").json()[0]
+    assert receipt["status"] == "inconclusive" and "discard" not in str(receipt)
+    assert receipt["questions"][0]["text"].startswith("corrected")
+    assert all("skipped" in q["reason"] for q in receipt["questions"][1:])
+
+
+def test_wrong_number_blocks_new_attempts(live, store):
+    key = start(live, store)
+    turn(live, key, 3, "You have the wrong restaurant")
+    assert live.get("/api/requests").json()[0]["status"] == "declined"
+    with store.db() as db:
+        assert db.execute("SELECT optout FROM restaurants WHERE place=?", (PLACE,)).fetchone()[0] == 1
+
+
+def test_no_qualifiers_in_confirmation_or_assumptions_about_role():
+    for s in ("Yes but", "Yeah not exactly", "Correct except", "Right, unless", "No", "right? no.", "Yes. Maybe."):
+        assert not calls.agreed(s, 0.95)
+    for s in ("Yeah, correct.", "yes, that's correct", "Exactly!", "That's right.", "Yes."):
+        assert calls.agreed(s, 0.91)
+        assert not calls.agreed(s, 0.3)
+    assert calls.role("I'm the kitchen manager") == "Manager"
+    for s in ("I don't manage this kitchen", "I used to manage", "I'm not the chef", "I'm looking for the chef"):
+        assert "unclear" in calls.role(s)
+    for personal in ("I am Testname", "ask for Testname", "here at gmail dot com"):
+        assert not calls.usable(personal, 0.95)
+    for s in (
+        "no risk of tree nuts or peanuts",
+        "We can handle that",
+        "Our kitchen is allergen free",
+        "hard to say",
+        "no worries",
+    ):
+        assert calls.uncertain(s)
+
+
+def test_automatic_read_only_matching_and_no_resurrection(live, store, monkeypatch):
+    key = start(live, store)
+    turn(live, key, 3, "fixture keywords peanuts and tree nuts")
+    turn(live, key, 4, "yes")
+    hook(live, key, "status", CallStatus="completed")
+    record = dict(
+        sid=SID,
+        account_sid=os.environ["TWILIO_ACCOUNT_SID"],
+        to=TO,
+        **{"from": FROM},
+        status="completed",
+        duration="62",
+        price=None,
+        price_unit="USD",
+    )
+    read = []
+
+    def get(url, **kw):
+        read.append(url)
+        return httpx.Response(200, json=record)
+
+    monkeypatch.setattr(httpx, "get", get)
+    assert ops.reconcile(store, automatic=True, now=NOW + 29) == 0
+    assert ops.reconcile(store, automatic=True, now=NOW + 33) == 1
+    assert ops.reconcile(store, automatic=True, now=NOW + 40) == 0
+    assert len(read) == 1
+    result = live.get("/api/requests").json()[0]
+    assert result["provider_checked"] == NOW + 33 and result["provider_seconds"] == 62
+    assert ops.audit(store)["unpriced_attempts"] == 1
+
+    def delete_in_flight(url, **kwargs):
+        assert live.post("/api/requests/" + key + "/delete", json={}).is_success
+        return httpx.Response(200, json=dict(record, price="-0.5"))
+
+    monkeypatch.setattr(httpx, "get", delete_in_flight)
+    assert ops.reconcile(store, automatic=True, now=NOW + 95) == 1
+    assert ops.reconcile(store, automatic=True, now=NOW + 999) == 0
+    assert ops.audit(store)["unpriced_attempts"] == 1
+    assert not live.get("/api/requests").json()
+
+
+def test_contradictory_record_blocks_display_and_is_not_auto_retried(live, store, monkeypatch):
+    key = start(live, store)
+    turn(live, key, 3, "fixture keywords peanuts and tree nuts")
+    turn(live, key, 4, "yes")
+    hook(live, key, "status", CallStatus="completed")
+    record = dict(
+        sid=SID,
+        account_sid=os.environ["TWILIO_ACCOUNT_SID"],
+        to=TO,
+        **{"from": FROM},
+        status="no-answer",
+        duration="0",
+        price="0",
+        price_unit="USD",
+    )
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json=record))
+    with pytest.raises(ValueError, match="status mismatch"):
+        ops.reconcile(store, automatic=True, now=NOW + 60)
+    assert ops.reconcile(store, automatic=True, now=NOW + 720) == 0
+    result = live.get("/api/requests").json()[0]
+    assert result["provider_disputed"] and result["status"] == "failed" and "fixture" not in str(result)
+    assert not result.get("provider_checked")
+    assert ops.audit(store)["provider_checked_replies_opened"] == 0
+    assert ops.audit(store)["recent"][0]["provider_disputed"]
+
+
+@pytest.mark.parametrize("order", ["opened-first", "matched-first"])
+def test_proof_credit_orders_and_voluntary_feedback(live, store, monkeypatch, order):
+    from studio.runtime import ensure, history, update
+
+    ensure(store, "2026-12-16")
+    code = history(store)[0]["code"]
+    update(store, code, state="published", published=NOW - 10)
+    assert live.post("/api/reel/" + code, json={}).is_success
+    choice = {**PICK, "code": code}
+    token = live.post("/api/review", json=choice).json()["token"]
+    key = live.post("/api/requests", json=dict(choice, consent=True, token=token)).json()["id"]
+    assert calls.reserve(store, NOW)
+    hook(live, key, "start")
+    hook(live, key, "turn-1", Digits="1")
+    turn(live, key, 2, "kitchen")
+    for i, keyword in enumerate(("peanuts and tree nuts", "substitute", "utensils")):
+        turn(live, key, 3 + i * 2, "fixture keyword " + keyword)
+        turn(live, key, 4 + i * 2, "Yes")
+    url = "/api/requests/" + key + "/"
+    assert live.post(url + "helped", json={}).status_code == 409
+    record = dict(
+        sid=SID,
+        account_sid=os.environ["TWILIO_ACCOUNT_SID"],
+        to=TO,
+        **{"from": FROM},
+        status="completed",
+        duration="60",
+        price=None,
+        price_unit="USD",
+    )
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, json=record))
+    if order == "matched-first":
+        ops.reconcile(store, now=NOW + 45)
+    for _ in range(2):
+        assert live.post(url + "seen", json={}).is_success
+    if order == "opened-first":
+        assert history(store)[0]["events"]["matched_opened"] is None
+    assert history(store)[0]["events"]["helped"] == 0
+    for _ in range(2):
+        assert live.post(url + "helped", json={}).is_success
+        ops.reconcile(store, now=NOW + 55)
+    assert live.post(url + "missing", json={}).status_code == 409
+    events = history(store)[0]["events"]
+    assert events["matched_opened"] == events["matched_complete"] == events["helped"] == 1
+    assert ops.audit(store)["optional_feedback_on_visible_receipts"] == {"helped": 1, "missing": 0}
+    record["to"] = FROM
+    with pytest.raises(ValueError, match="identity"):
+        ops.reconcile(store, now=NOW + 60)
+    assert history(store)[0]["events"]["matched_complete"] is None
+    assert ops.audit(store)["optional_feedback_on_visible_receipts"] is None
+    assert live.post(url + "delete", json={}).is_success
+    assert history(store)[0]["events"]["helped"] == 1

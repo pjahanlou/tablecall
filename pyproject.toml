@@ -15,7 +15,12 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.4,<10", "ruff>=0.12,<1","playwright>=1.55,<2"]
+dev = [
+    "pytest>=8.4,<10",
+    "ruff>=0.12,<1",
+    "playwright>=1.55,<2",
+    "httpx2>=2.0,<3",
+]
 
 [tool.pytest.ini_options]
 testpaths=["tests"]

@@ -81,6 +81,9 @@ export type Receipt = Review & {
   reference?: string;
   provider_status?: string;
   provider_checked?: number;
+  provider_seconds?: number;
+  provider_disputed?: boolean;
+  feedback?: "helped" | "missing";
   seen: boolean;
 };
 export type Shortlist = { allergens: string[]; topics: string[] };

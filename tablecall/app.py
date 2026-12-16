@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import calls, partners
+from . import calls, partners, records
 from .questions import Approval, Preview, Selection, eligible, questions, window
 from .store import ALLERGENS, DONE, PLACES, ROOT, TTL, Store, count
 
@@ -48,6 +48,8 @@ def visitor(store, request):
 
 def public_result(store, row):
     p = store.unpack(row)
+    disputed = bool(p.get("provider_disputed"))
+    finished = row["status"] in ("answered", "inconclusive") and not disputed
     fields = (
         "dish",
         "scope",
@@ -60,9 +62,17 @@ def public_result(store, row):
         "verified",
         "provider_status",
         "provider_checked",
+        "provider_seconds",
+        "provider_disputed",
+        "feedback",
     )
     result = {k: p[k] for k in fields if k in p}
+    if not finished:
+        result.pop("role", None)
+        result.pop("consent", None)
     result.update({k: row[k] for k in ("id", "place", "status", "created", "due", "changed")})
+    if disputed:
+        result["status"] = "failed"
     result["expires"] = row["created"] + TTL
     result["seen"] = bool(row["accessed"])
     if p.get("sid"):
@@ -72,8 +82,10 @@ def public_result(store, row):
         # Never expose unconfirmed transcripts, confidence, private consent notes, or provider IDs.
         fields = (
             ("question", "topic", "reason", "confirmed", "text", "unclear")
-            if q.get("confirmed")
+            if finished and q.get("confirmed")
             else ("question", "topic", "reason")
+            if finished
+            else ("question", "topic")
         )
         result["questions"].append({k: q[k] for k in fields if k in q})
     return result
@@ -122,15 +134,28 @@ def create_app(store=None, run_worker=True):
                 print("Worker fault:", type(e).__name__, flush=True)
             await asyncio.sleep(3)
 
+    async def match_records():
+        # Keep outbound provider reads independent of the dial queue and signed turn callbacks.
+        while True:
+            if calls.enabled():
+                try:
+                    await asyncio.to_thread(records.reconcile, store, automatic=True)
+                except Exception as exc:
+                    print("Phone log check:", type(exc).__name__, flush=True)
+            await asyncio.sleep(15)
+
     @asynccontextmanager
     async def lifespan(app):
         store.cleanup(current())
-        task = asyncio.create_task(worker()) if run_worker else None
-        yield
-        if task:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        tasks = [asyncio.create_task(worker()), asyncio.create_task(match_records())] if run_worker else []
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
     app = FastAPI(title="Tablecall", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     from studio.dashboard import install
@@ -334,15 +359,26 @@ def create_app(store=None, run_worker=True):
             elif action == "delete":
                 checked(row["status"] in DONE, "Cancel or finish the call first.", 409)
                 c.execute("DELETE FROM requests WHERE id=?", (key,))
+            elif action in ("helped", "missing"):
+                payload = store.unpack(row)
+                checked(
+                    row["accessed"] and records.visible_reply(row, payload), "Please open the reply first.", 409
+                )
+                checked(payload.get("feedback", action) == action, "You’ve already sent feedback.", 409)
+                if not payload.get("feedback"):
+                    payload["feedback"] = action
+                    c.execute("UPDATE requests SET payload=? WHERE id=?", (store.pack(payload), key))
+                    count(c, row["campaign"], action)
             elif action == "seen":
                 if row["status"] in DONE and not row["accessed"]:
                     c.execute("UPDATE requests SET accessed=? WHERE id=?", (current(), key))
-                    if row["status"] in ("answered", "inconclusive") and any(
-                        q.get("confirmed") for q in store.unpack(row)["questions"]
-                    ):
+                    payload = store.unpack(row)
+                    if records.visible_reply(row, payload):
                         count(c, row["campaign"], "delivered")
                         if row["status"] == "answered":
                             count(c, row["campaign"], "complete_opened")
+                        records.credit_log(c, row, payload, opening=True)
+                        c.execute("UPDATE requests SET payload=? WHERE id=?", (store.pack(payload), key))
             else:
                 raise HTTPException(404)
         return {"ok": True}

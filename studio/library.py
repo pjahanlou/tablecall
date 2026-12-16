@@ -447,7 +447,8 @@ def plan(day, history):
                 "slot": slot,
                 "caption": caption,
                 "seconds": 18,
-                "version": 2,
+                "version": 3,
+                "measurement": 3,
                 "rationale": diagnostic["observation"] + " " + diagnostic["test"]
                 if test
                 else report["reason"]

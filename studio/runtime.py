@@ -45,6 +45,10 @@ def history(store):
                     "failed",
                     "delivered",
                     "complete_opened",
+                    "matched_opened",
+                    "matched_complete",
+                    "helped",
+                    "missing",
                 )
             }
             if r["published"]
@@ -57,6 +61,16 @@ def history(store):
         if r["events"] and r["plan"].get("version", 1) < 2:
             for kind in ("card", "copy", "share", "complete_opened"):
                 r["events"][kind] = None
+        events = r["events"]
+        if events:
+            if r["plan"].get("measurement", 0) < 3:
+                for kind in ("matched_opened", "matched_complete", "helped", "missing"):
+                    events[kind] = None
+            if not events["delivered"]:
+                events["helped"] = events["missing"] = None
+            elif not events["matched_opened"]:
+                # A receipt can open before its carrier log is available.
+                events["matched_opened"] = events["matched_complete"] = None
     return rows
 
 
@@ -90,6 +104,7 @@ def prepare(store, day):
     from .film import render
 
     ensure(store, day)
+    failed = []
     for r in history(store):
         if r["day"] != day or r["state"] not in ("planned", "rendering", "render_error"):
             continue
@@ -100,7 +115,9 @@ def prepare(store, day):
             update(store, code, state="ready", checksum=sha, issue=None)
         except Exception as exc:
             update(store, code, state="render_error", issue="Encode failed: " + type(exc).__name__)
-            raise
+            failed.append(code)
+    if failed:
+        raise Problem("Could not render " + ", ".join(failed) + ". Other slots were processed.")
 
 
 def publishing():
@@ -149,7 +166,8 @@ def advance(store, g, r, now):
     k = r["code"]
     state = r["state"]
     if state == "ready":
-        if hashlib.sha256(movie(store, r).read_bytes()).hexdigest() != r["checksum"]:
+        media = movie(store, r)
+        if not media.is_file() or hashlib.sha256(media.read_bytes()).hexdigest() != r["checksum"]:
             raise Problem("Movie checksum changed")
         token = store.id()
         update(store, k, token=token, media_until=now + 3600)
@@ -266,6 +284,6 @@ def serve():
             except Exception as e:
                 issue = str(e) if isinstance(e, Problem) else type(e).__name__
                 setting(store, "studio-status", issue)
-                print("Studio paused:", issue, flush=True)
+                print("Studio retry scheduled:", issue, flush=True)
                 delay = 900
             time.sleep(delay)

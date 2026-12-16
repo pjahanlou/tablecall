@@ -168,7 +168,9 @@ def test_graph_account_and_metric_contract(store, monkeypatch):
     def request(method, url, **kwargs):
         assert kwargs["headers"]["Authorization"] == "Bearer test-provider-token"
         if url.endswith("/me"):
-            return httpx.Response(200, json={"user_id": "12003", "username": "tablecall_test"})
+            return httpx.Response(
+                200, json={"user_id": "12003", "username": "tablecall_test", "account_type": "BUSINESS"}
+            )
         assert method == "GET" and url.endswith("/10100/insights")
         keys = kwargs["params"]["metric"].split(",")
         if "reels_skip_rate" in keys:
@@ -333,3 +335,206 @@ def test_account_outage_still_produces_local_drafts(store, monkeypatch):
     rows = rt.history(store)
     assert len(rows) == 3 and all(r["state"] == "ready" for r in rows)
     assert ig.read_setting(store, "studio-beat") == str(CLOCK)
+
+
+def test_public_export_excludes_private_material(store, monkeypatch):
+    import json
+
+    from studio.links import public_links, validate
+    from studio.verify import verify
+
+    r = ready(store)
+    assert public_links(store) == {"username": None, "reels": []}
+    assert verify(manifest=public_links(store))["checks"] == []
+    ig.setting(store, "studio-public-name", "tablecall_test")
+    rt.update(
+        store,
+        r["code"],
+        state="published",
+        media_id="10056",
+        permalink="https://www.instagram.com/reel/test-only/?private=value",
+        published=CLOCK,
+        token="do-not-export",
+    )
+    manifest = public_links(store)
+    assert len(manifest["reels"]) == 1 and manifest["username"] == "tablecall_test"
+    serialized = json.dumps(manifest)
+    for word in ("private", "do-not-export", "caption", "token", "events", "plan"):
+        assert word not in serialized
+    row = manifest["reels"][0]
+    for dst in (
+        "https://example.invalid/reel/aaa/",
+        "http://www.instagram.com/reel/aaa",
+        "https://www.instagram.com:443/reel/a/",
+        "https://www.instagram.com/post/b/",
+    ):
+        with pytest.raises(ig.Problem):
+            validate(dict(manifest, reels=[dict(row, permalink=dst)]))
+    with pytest.raises(ig.Problem, match="Duplicated"):
+        validate(
+            dict(
+                manifest,
+                reels=[
+                    row,
+                    dict(row, permalink="https://instagram.com/p/test-only", code="other-99", media_id="10876"),
+                ],
+            )
+        )
+    with pytest.raises(ig.Problem):
+        validate(dict(manifest, reels=[dict(row, token="private")]))
+
+
+def test_only_one_verified_professional_profile_per_volume(monkeypatch, store):
+    for k, v in {"IG_USERNAME": "tablecall_test", "IG_USER_ID": "12121", "IG_ACCESS_TOKEN": "test-first"}.items():
+        monkeypatch.setenv(k, v)
+
+    def account(method, url, **kwargs):
+        assert url.endswith("/me")
+        return httpx.Response(200, json=dict(user_id="12121", username="tablecall_test", account_type=kind))
+
+    monkeypatch.setattr(httpx, "request", account)
+    kind = "PERSONAL"
+    with pytest.raises(ig.Problem, match="professional"):
+        ig.Instagram(store)
+    assert not ig.read_setting(store, "ig-token")
+    kind = "BUSINESS"
+    ig.Instagram(store)
+    token = ig.read_setting(store, "ig-token")
+    monkeypatch.setenv("IG_USERNAME", "tablecall_alt")
+    monkeypatch.setenv("IG_ACCESS_TOKEN", "test-other")
+    with pytest.raises(ig.Problem, match="another"):
+        ig.Instagram(store)
+    assert token == ig.read_setting(store, "ig-token")
+
+
+def test_independent_render_slots_recover(store, monkeypatch):
+    from studio import film
+
+    made = []
+
+    def render(plan, path):
+        made.append(plan["slot"])
+        if len(made) == 1:
+            raise ValueError("private error")
+        return "checksum-placeholder"
+
+    monkeypatch.setattr(film, "render", render)
+    with pytest.raises(ig.Problem, match="Other slots"):
+        rt.prepare(store, DAY1)
+    rows = rt.history(store)
+    assert [r["state"] for r in rows] == ["render_error", "ready", "ready"]
+    assert "private" not in str(rows)
+    rt.prepare(store, DAY1)
+    assert made == [0, 1, 2, 0]
+    assert all(r["state"] == "ready" and not r["issue"] for r in rt.history(store))
+
+
+def test_bad_insight_values_do_not_become_observations(monkeypatch):
+    g = object.__new__(ig.Instagram)
+
+    def invalid(*a, **kw):
+        return {
+            "data": [
+                {"name": key, "values": [{"value": v}]}
+                for key, v in (
+                    ("views", False),
+                    ("saved", float("nan")),
+                    ("shares", float("inf")),
+                    ("reach", 0),
+                    ("comments", -1),
+                )
+            ]
+        }
+
+    monkeypatch.setattr(g, "_call", invalid)
+    assert g.metrics("12121") == {"reach": 0}
+
+
+def test_voluntary_ratings_and_no_outcome_without_a_real_denominator():
+    now = int(time.time())
+    draft = plan(DAY1, [])[0]
+    row = dict(
+        code="fixture",
+        day=DAY1,
+        state="published",
+        published=now - 30,
+        plan=draft,
+        metrics={"reach": 100},
+        events={"helped": 0, "missing": 0, "delivered": 6, "matched_opened": 2, "matched_complete": 1},
+    )
+    result = insights([row], now)
+    assert result["reels"][0]["helpful_share_of_ratings"] is None
+    assert result["reels"][0]["matched_complete_per_reached_account"] is None
+    row["events"].update(helped=1, missing=4, matched_opened=6)
+    result = insights([row], now)
+    assert result["reels"][0]["helpful_share_of_ratings"] == 0.2
+    assert result["reels"][0]["matched_complete_per_reached_account"] == 0.01
+    assert "voluntary" in result["diagnosis"]["observation"]
+    assert result["diagnosis"]["action"] == "card"
+
+
+def test_illustration_coverage_and_subtitles():
+    from studio.export import subtitles
+    from studio.kitchen import GUIDES, icon
+    from studio.narration import script
+
+    assert set(GUIDES) == set(IDS)
+    for name in GUIDES:
+        for i in range(2):
+            icon_frame = icon(name, i, 184, 4)
+            assert icon_frame.getbbox() and icon_frame.mode == "RGBA"
+    for p in plan(DAY1, []):
+        assert p["version"] == 3
+        vtt = subtitles(p)
+        assert vtt.count("-->") == 6 and vtt.startswith("WEBVTT")
+        assert all(line in vtt for line in script(p))
+        assert "00:00:18.000" in vtt
+
+
+def test_protected_export_retains_samples_without_private_fields(store, monkeypatch):
+    import json
+
+    r = ready(store)
+    code = r["code"]
+    passwd = store.id()
+    secret = store.id()
+    ig.setting(store, "studio-public-name", "tablecall_test")
+    monkeypatch.setenv("STUDIO_PASSWORD", passwd)
+    rt.update(
+        store,
+        code,
+        state="published",
+        published=CLOCK,
+        media_id="23100",
+        permalink="https://www.instagram.com/reel/test-fixture/",
+        token=secret,
+    )
+    ig.setting(store, "other", secret)
+    with store.db(True) as db:
+        db.execute(
+            "INSERT INTO observations VALUES (?,?,?)",
+            (code, CLOCK + 7200, json.dumps({"views": 0, "unused": secret})),
+        )
+        db.execute("INSERT INTO events VALUES (?,?,date('now'),?)", (code, "private", 71))
+    client = TestClient(create_app(store, False))
+    for url in ("/studio/links.json", "/studio/evidence.json"):
+        assert client.get(url).status_code == 401
+        response = client.get(url, auth=("studio", passwd))
+        assert response.status_code == 200 and "attachment" in response.headers["content-disposition"]
+        assert "no-store" in response.headers["cache-control"]
+        assert passwd not in response.text and secret not in response.text
+    values = response.json()["reels"][0]
+    sample = values["samples"][0]
+    assert sample["hours_since_publication"] == 2
+    assert sample["values"]["reach"] is None and sample["values"]["views"] == 0
+    assert "private" not in (values["counted_events_by_utc_day"] or {})
+    assert "Attention and requests" in client.get("/studio", auth=("studio", passwd)).text
+
+
+def test_export_protects_existing_output_and_incomplete_batches(store, tmp_path):
+    from studio.export import package
+
+    with pytest.raises(ig.Problem, match="new export"):
+        package(store, DAY1, tmp_path)
+    with pytest.raises(ig.Problem, match="finished encodes"):
+        package(store, DAY1, tmp_path / "new-export")

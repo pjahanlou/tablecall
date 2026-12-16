@@ -213,35 +213,44 @@ def ask(key, p, step, text, keys=False, pause=0):
 
 
 def role(text):
+    text = text.replace("’", "'")
     if re.search(
-        r"\b(they|their|s?he|her|him|my|our|them|said|says|told|talk to|someone|only|away|busy)\b", text, re.I
+        r"\b(they|their|s?he|her|him|my|our|them|said|says|told|talk to|someone|only|away|busy|used to|outside|have to|waiting|i.m no|need|speak to|with|for|looking|reach|on behalf|don.t|isn.t|doesn.t|can.t|not|is not|aren.t|no|ask|get|let|find)\b",
+        text,
+        re.I,
     ):
         return "Staff · role unclear"
     for word, label in (
         ("chef", "Chef"),
         ("cook", "Cook"),
-        ("kitchen", "Kitchen staff"),
         ("owner", "Owner"),
         ("manager", "Manager"),
         ("manage", "Manager"),
+        ("kitchen", "Kitchen staff"),
         ("server", "Server"),
         ("waiter", "Server"),
         ("host", "Host"),
         ("front", "Front of house"),
         ("cashier", "Cashier"),
     ):
-        if re.search(r"\b" + word + r"\b", text.lower()) and not re.search(
-            r"\b(not|isn.t|no|ask|get|let|find)\b", text.lower()
-        ):
+        if re.search(r"\b" + word + r"\b", text.lower()):
             return label
     return "Staff · role unclear"
 
 
 def uncertain(s):
-    if len(s.split()) < 3 or re.search(
-        r"\b(safe|guaranteed|guarantee|fine|should|have to|can.t|cannot|might|could be|unclear|probably|unlikely|may|i.d need|i suppose|not really|hope|never had|no problem|all good)\b",
-        s,
-        re.I,
+    if (
+        len(s.split()) < 3
+        or re.search(
+            r"\b(?:we can (?:do|handle|manage) (?:it|that)|absolutely|totally|of course|allergen[ -]?free|no (?:worries|issues?|concerns?|risk)|you.re good|you.ll be|don.t worry|depends? on|have no (?:information|clue)|not familiar|hard to say|would have to|no way to|no guarantees?|not confident|i.d say|won.t promise|can.t remember|to my knowledge|it varies|can vary|most of the time|it.s okay|almost always|probably|unconfirmed|possible|occasionally|not 100|don.t remember|don.t recall|not aware|need to check|not quite sure|i suppose|no promises)\b",
+            s,
+            re.I,
+        )
+        or re.search(
+            r"\b(safe|guaranteed|guarantee|fine|should|have to|can.t|cannot|might|could be|unclear|probably|unlikely|may|i.d need|i suppose|not really|hope|never had|no problem|all good)\b",
+            s,
+            re.I,
+        )
     ):
         return True
     return bool(
@@ -258,11 +267,38 @@ def usable(s, confidence):
         0.85 <= confidence <= 1
         and 1 <= len(s) <= 260
         and not re.search(
+            r"\b(?:contact|reach me|reach (?:him|her|us) at|ask for|address|cellphone|my (?:number|mobile)|i go by|name is|speaking here|this is (?!a\b|an\b|the\b|our\b)|(?:at|dot) (?:com|net|org|gmail|hotmail|yahoo|outlook)|(?:i.m|i am) (?!a\b|an\b|the\b|not\b|unsure\b|sure\b|certain\b|sorry\b|afraid\b|unable\b|checking\b|pretty\b|just\b|going\b|looking\b|happy\b))",
+            s,
+            re.I,
+        )
+        and not re.search(
             r"@|https?:|www\.|\d[\d .()+-]{4,}\d|\b(my name|call me|at gmail|e-?mail|phone number|my address|i.m named|live at|this is my|speak to|text me|my cell)\b|\b(?:(?:zero|one|two|three|four|five|six|seven|eight|nine|oh)[ ,.\-]+){4}",
             s,
             re.IGNORECASE,
         )
         and not any(ord(x) < 32 for x in s)
+    )
+
+
+def wants_repeat(text):
+    return bool(
+        re.search(
+            r"\b(repeat|say (?:that|it) again|pardon|come again|which dish|couldn.t (?:hear|catch)|didn.t (?:hear|catch)|what was (?:that|the question)|say it slower)\b",
+            text,
+            re.I,
+        )
+    )
+
+
+def agreed(text, confidence):
+    """Allow natural short replies, never a leading yes that has exceptions after it."""
+    words = " ".join(re.sub(r"[.,!?]", " ", text.casefold().replace("’", "'")).split())
+    return bool(
+        0.85 <= confidence <= 1
+        and re.fullmatch(
+            r"(?:(?:yes|yeah|yep|yup|yes ma'am|yes sir) )?(?:yes|yeah|correct|right|yep|yup|that's right|that is right|that is correct|that's correct|that.s exactly right|exactly|you got it|that's it|that's what i said|you heard (?:me|that) right)",
+            words,
+        )
     )
 
 
@@ -336,9 +372,9 @@ def handle(store, key, event, form, now=None):
             ]
             return prompt(
                 "consent",
-                f"Hi, I’m Tablecall’s automated assistant, calling {place} for a diner. "
-                f"Could you help with {how_many} about a food allergy? "
-                "We use Twilio to transcribe answers and share them privately with the diner for seven days. "
+                f"Hi, this is Tablecall’s automated assistant, calling {place} for a diner. "
+                f"Could I ask {how_many} about a food allergy? "
+                "We use Twilio to transcribe your answers and share them privately with the diner for seven days. "
                 "We don’t record audio. |If you work here and agree, press one. "
                 "Otherwise, you can hang up. Press nine to stop future calls.",
                 True,
@@ -375,11 +411,13 @@ def handle(store, key, event, form, now=None):
             confidence = 0
         step = p["step"]
         if digits == "9" or re.search(
-            r"\b(stop calling|don.t call|do not call|remove (me|us)|never call)\b", s, re.IGNORECASE
+            r"\b(stop calling|don.t call|do not call|remove (me|us)|never call|wrong number|wrong (restaurant|location)|take (us|me) off|stop (future |these )?calls)\b",
+            s,
+            re.IGNORECASE,
         ):
             return stop(True)
         if re.search(
-            r"\b(stop|hang up|no more|decline|withdraw|rather not|don.t want to|don.t consent|can.t talk|too busy|wrong number)\b",
+            r"\b(stop|hang up|no more|decline|withdraw|rather not|don.t want to|don.t consent|do not (consent|agree|want)|can.t talk|too busy|not interested|call back|call (us )?later|end (this |the )?call|no time to|can.t help (you|right now)|delete (that|my))\b",
             s,
             re.IGNORECASE,
         ):
@@ -393,13 +431,13 @@ def handle(store, key, event, form, now=None):
             p["index"] = 0
             return prompt(
                 "role",
-                "Thanks! Just your role, please, no names. Do you work in the kitchen, manage the restaurant, or help out front?",
+                "Thanks. What's your role at the restaurant? Just your role, no names please.",
             )
         if not p.get("consent"):
             return bye()
 
         if re.search(
-            r"\b(hold on|please hold|one (second|moment)|let me (get|grab|transfer|pass)|i.ll (get|transfer|pass)|hand you (to|over)|put you (on hold|through))\b",
+            r"\b(hold on|please hold|just (?:a |one )?(?:sec|second|moment)|one (second|moment)|let me (get|grab|transfer|pass)|i.ll (get|transfer|pass)|switching you|transfer you|here.s (?:our |the )?(?:manager|chef|owner)|hand you (to|over)|put you (on hold|through))\b",
             s,
             re.I,
         ):
@@ -421,26 +459,44 @@ def handle(store, key, event, form, now=None):
                         "That's everything. I'll remind them to check again when they order. Thanks so much for your help!"
                     ),
                 )
-            lead = "Last thing. " if p["index"] == len(p["questions"]) - 1 else "Thanks. "
+            if now - p["started"] > 235:
+                return save("inconclusive", bye("I'll leave it there. Thank you for your time."))
+            lead = (
+                "One last question. "
+                if p["index"] == len(p["questions"]) - 1
+                else ("Thanks. " if p["index"] == 1 else "And, ")
+            )
             return prompt("answer", lead + p["questions"][p["index"]]["question"])
 
         if step == "role":
+            if wants_repeat(s) and not p.get("repeated_role"):
+                p["repeated_role"] = True
+                return prompt(
+                    "role", "Of course. Do you work in the kitchen, manage the restaurant, or help out front?"
+                )
             if not s:
                 return save("inconclusive", bye("I couldn't hear you. Thank you for your time."))
             p["role"] = role(s) if 0.85 <= confidence <= 1 else "Staff · role unclear"
             return prompt(
-                "answer", "Got it. " + p["questions"][0]["question"] + " If you're not sure, that's fine."
+                "answer", "Thanks. Feel free to say skip if you're unsure. " + p["questions"][0]["question"]
             )
         q = p["questions"][p["index"]]
+        if re.fullmatch(
+            r"(?:please )?(?:skip|next question|pass|let.s skip|can we skip|i.d like to skip)(?: (?:that|it|that one|this|this one|please|that question))?[.?! ]*",
+            s,
+            re.I,
+        ):
+            q.pop("text", None)
+            q["reason"] = "Staff skipped this question. Please check directly."
+            p["index"] += 1
+            return next_question()
         if step == "answer":
-            if not usable(s, confidence) or re.search(
-                r"\b(repeat|say that again|pardon|come again|which dish)\b", s, re.IGNORECASE
-            ):
+            repeat = wants_repeat(s)
+            if not usable(s, confidence) or repeat:
                 if not q.get("retried"):
                     q["retried"] = True
-                    return prompt(
-                        "answer", "Sorry, I missed that. Could you give me a short answer? " + q["question"]
-                    )
+                    lead = "Of course. " if repeat else "Sorry, I missed that. A short answer is fine. "
+                    return prompt("answer", lead + q["question"])
                 q["reason"] = "Couldn’t capture a clear answer."
                 p["index"] += 1
                 if not s:
@@ -452,15 +508,10 @@ def handle(store, key, event, form, now=None):
             ]
             return prompt("confirm", lead + s + "|Did I get that right? Please say yes or no.")
         if step == "confirm":
-            yes = digits == "1" or (
-                confidence >= 0.85
-                and confidence <= 1
-                and re.fullmatch(
-                    r"(yes|yeah|correct|right|yep|that.s right|that.s correct|exactly|yes that.s (correct|right))[.! ]*",
-                    s,
-                    re.IGNORECASE,
-                )
-            )
+            if wants_repeat(s) and not q.get("repeated"):
+                q["repeated"] = True
+                return prompt("confirm", "Sure. I heard, " + q["text"] + "|Is that right? Please say yes or no.")
+            yes = digits == "1" or agreed(s, confidence)
             if yes:
                 q["confirmed"] = now
                 reason = clarification(q, p["allergens"])

@@ -2,15 +2,12 @@
 
 import argparse
 import json
-import os
 import re
 import time
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
-
-import httpx
 
 from . import calls, partners
+from .records import reconcile, visible_reply
 from .store import DAY, PLACES, Store
 
 
@@ -50,60 +47,6 @@ def pause(store, place):
         )
 
 
-def reconcile(store):
-    if not os.getenv("TWILIO_ACCOUNT_SID") or not os.getenv("TWILIO_AUTH_TOKEN"):
-        raise ValueError("Twilio credentials missing")
-    with store.db() as c:
-        rows = c.execute("""SELECT r.* FROM requests r JOIN attempts a ON r.id=a.id
-          WHERE a.cost IS NULL AND r.status NOT IN ('dialing','ringing','talking')""").fetchall()
-    for row in rows:
-        p = store.unpack(row)
-        sid = p.get("sid")
-        if not sid:
-            continue
-        try:
-            result = httpx.get(calls.endpoint() + "/" + sid + ".json", auth=calls.auth(), timeout=12)
-            if not result.is_success:
-                raise ValueError("Could not verify provider record")
-            data = result.json()
-            if (
-                data.get("sid") != sid
-                or data.get("to") != p["number"]
-                or data.get("from") != p["from"]
-                or data.get("account_sid") != calls.auth()[0]
-            ):
-                raise ValueError("Provider identity mismatch")
-            state = data.get("status")
-            if state not in ("completed", "failed", "no-answer", "busy", "canceled"):
-                continue
-            price = None
-            currency = data.get("price_unit")
-            seconds = data.get("duration")
-            if seconds is not None:
-                seconds = int(seconds)
-                if seconds < 0:
-                    raise ValueError("Invalid call duration")
-            if data.get("price") is not None and currency:
-                price = abs(Decimal(data["price"]))
-                if not price.is_finite():
-                    raise ValueError("Invalid call price")
-            with store.db(True) as c:
-                # Re-read in case the diner deleted this request while we contacted the provider.
-                fresh = c.execute("SELECT * FROM requests WHERE id=?", (row["id"],)).fetchone()
-                if not fresh:
-                    continue
-                evidence = store.unpack(fresh)
-                evidence["provider_status"] = state
-                evidence["provider_checked"] = int(time.time())
-                c.execute("UPDATE requests SET payload=? WHERE id=?", (store.pack(evidence), row["id"]))
-                c.execute(
-                    "UPDATE attempts SET cost=?,currency=?,seconds=? WHERE id=?",
-                    (str(price) if price is not None else None, currency, seconds, row["id"]),
-                )
-        except (httpx.HTTPError, InvalidOperation, TypeError):
-            raise ValueError("Provider unavailable or invalid price") from None
-
-
 def audit(store):
     with store.db() as c:
         registered = c.execute(
@@ -116,14 +59,20 @@ def audit(store):
         history = c.execute("""SELECT r.*,a.cost,a.currency,a.seconds FROM requests r
          LEFT JOIN attempts a ON a.id=r.id ORDER BY r.created DESC""").fetchall()
     evidence = []
+    feedback = None
     for row in history:
         p = store.unpack(row)
+        if row["accessed"] and visible_reply(row, p):
+            feedback = feedback or {"helped": 0, "missing": 0}
+            if p.get("feedback") in feedback:
+                feedback[p["feedback"]] += 1
         evidence.append(
             dict(
                 reference=p.get("sid", "")[-10:].upper() or None,
                 status=row["status"],
                 provider_status=p.get("provider_status"),
                 provider_checked=p.get("provider_checked"),
+                provider_disputed=bool(p.get("provider_disputed")),
                 created=row["created"],
                 started=p.get("started"),
                 opted_in=p.get("consent"),
@@ -154,6 +103,7 @@ def audit(store):
             for r in evidence
         ),
         "voice_charges": [dict(x) for x in totals],
+        "optional_feedback_on_visible_receipts": feedback,
         "recent": evidence,
         "note": "Provider call price only. Speech, numbers, taxes and hosting are separate. Unknown charges remain null. The private receipt expires after seven days.",
     }

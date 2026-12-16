@@ -26,6 +26,12 @@ def summarize(row, now):
     plan = row["plan"]
     launched = row.get("published")
     events = row.get("events") if launched else None
+    ratings = (events or {}).get("helped"), (events or {}).get("missing")
+    matched = (
+        events.get("matched_complete")
+        if events and events.get("matched_opened") == events.get("delivered")
+        else None
+    )
     watch = ratio(meta.get("ig_reels_avg_watch_time"), plan["seconds"] * 1000)
     return {
         "code": row["code"],
@@ -42,6 +48,8 @@ def summarize(row, now):
         "instagram": {k: meta.get(k) for k in METRICS},
         "avg_watch_over_length": watch,
         "opt_in": events,
+        "helpful_share_of_ratings": ratio(ratings[0], sum(ratings)) if None not in ratings else None,
+        "matched_complete_per_reached_account": ratio(matched, meta.get("reach")),
         "delivered_per_reached_account": ratio(events.get("delivered") if events else None, meta.get("reach")),
         "complete_opened_per_reached_account": ratio(
             events.get("complete_opened") if events else None, meta.get("reach")
@@ -89,6 +97,17 @@ def diagnose(summaries, now):
     visits, previews, offers = map(total, ("visit", "review", "offer"))
     submissions = [r["opt_in"].get("submitted") for r in observed if r["opt_in"].get("offer")]
     requested = sum(submissions) if submissions and None not in submissions else None
+    rated = [
+        r for r in observed if r["opt_in"].get("helped") is not None and r["opt_in"].get("missing") is not None
+    ]
+    helped = sum(r["opt_in"]["helped"] for r in rated)
+    missing = sum(r["opt_in"]["missing"] for r in rated)
+    if helped + missing >= 5 and missing >= helped:
+        return finding(
+            f"{missing} of {missing + helped} voluntary ratings said details were still missing.",
+            "Review unresolved questions with willing staff before increasing promotion. Test the staff card for follow-up. Voluntary feedback can be biased.",
+            "card",
+        )
     if previews is not None and previews >= 8 and offers is not None and offers / previews < 0.2:
         return finding(
             f"{previews} previews led to {offers} call offers.",
@@ -148,11 +167,13 @@ def insights(rows, now=None):
             continue
         earned = [r["delivered_per_reached_account"] for r in group]
         complete = [r["complete_opened_per_reached_account"] for r in group]
+        matched = [r["matched_complete_per_reached_account"] for r in group]
         eligible[style] = {
             "reels": len(group),
             "median_watch_ratio": round(median(r["avg_watch_over_length"] for r in group), 3),
             "median_delivered_per_reach": median(earned) if all(x is not None for x in earned) else None,
             "median_complete_opened_per_reach": median(complete) if all(x is not None for x in complete) else None,
+            "median_matched_complete_per_reach": median(matched) if None not in matched else None,
             "codes": [r["code"] for r in group],
         }
     result = {
@@ -190,7 +211,7 @@ def insights(rows, now=None):
                 )
     if len(eligible) >= 2:
         metric = "median_watch_ratio"
-        for event in ("complete_opened", "delivered"):
+        for event in ("matched_complete", "complete_opened", "delivered"):
             candidate = "median_" + event + "_per_reach"
             measures = [v[candidate] for v in eligible.values()]
             events = sum(
@@ -205,6 +226,7 @@ def insights(rows, now=None):
         if gap >= (0.05 if metric == "median_watch_ratio" else 0.001):
             label = {
                 "median_watch_ratio": "median watch time divided by clip length",
+                "median_matched_complete_per_reach": "median opened complete replies with a matching phone record per reached account",
                 "median_complete_opened_per_reach": "median opened complete replies per reached account",
                 "median_delivered_per_reach": "median opened replies per reached account",
             }[metric]

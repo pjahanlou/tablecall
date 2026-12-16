@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import time
@@ -38,7 +39,12 @@ def setting(store, name, value):
 
 
 def clean_link(link):
-    u = urlsplit(link or "")
+    if not isinstance(link, str) or len(link) > 512:
+        raise Problem("Missing Instagram permalink")
+    try:
+        u = urlsplit(link)
+    except ValueError:
+        raise Problem("Invalid Instagram permalink") from None
     if (
         u.scheme != "https"
         or u.netloc not in ("www.instagram.com", "instagram.com")
@@ -63,6 +69,9 @@ class Instagram:
         self.name = os.environ["IG_USERNAME"].lstrip("@").lower()
         if "tablecall" not in self.name or not re.fullmatch("[a-z0-9_.]{1,30}", self.name):
             raise Problem("Expected a dedicated Tablecall account")
+        profile = store.digest("instagram-account", self.uid, self.name)
+        if read_setting(store, "studio-account") not in (None, profile):
+            raise Problem("This volume belongs to another Instagram profile. Publishing blocked.")
         v = os.getenv("IG_VERSION", "v24.0")
         if not re.fullmatch("v[0-9]{2}\\.[0-9]", v):
             raise Problem("Invalid Graph API version")
@@ -76,7 +85,6 @@ class Instagram:
             self.token = data["token"]
         else:
             data = {"refresh": now + 2 * DAY, "token": self.token, "binding": self.binding}
-            setting(store, "ig-token", store.pack(data).decode())
         if now >= data["refresh"]:
             obj = self._call(
                 "GET",
@@ -84,14 +92,27 @@ class Instagram:
                 params={"grant_type": "ig_refresh_token", "access_token": self.token},
                 refresh=True,
             )
-            if not obj.get("access_token") or not obj.get("expires_in"):
+            if (
+                not isinstance(obj.get("access_token"), str)
+                or not obj.get("access_token")
+                or type(obj.get("expires_in")) is not int
+                or obj["expires_in"] < 60
+            ):
                 raise Problem("Token refresh failed")
             self.token = obj["access_token"]
             data.update(token=self.token, refresh=now + min(30 * DAY, int(obj["expires_in"] * 0.65)))
-            setting(store, "ig-token", store.pack(data).decode())
-        account = self._call("GET", "/me", params={"fields": "user_id,username"})
-        if str(account.get("user_id")) != self.uid or account.get("username", "").lower() != self.name:
+        account = self._call("GET", "/me", params={"fields": "user_id,username,account_type"})
+        if str(account.get("user_id")) != self.uid or str(account.get("username", "")).lower() != self.name:
             raise Problem("Instagram account mismatch. Publishing blocked.")
+        if account.get("account_type") not in {"BUSINESS", "MEDIA_CREATOR", "CREATOR"}:
+            raise Problem("Could not verify a professional account. Publishing blocked.")
+        # Keep the ledger bound to one identity. A replacement token for the same profile is allowed.
+        with store.db(True) as c:
+            c.execute("INSERT OR IGNORE INTO runtime VALUES('studio-account',?)", (profile,))
+            if c.execute("SELECT value FROM runtime WHERE key='studio-account'").fetchone()[0] != profile:
+                raise Problem("This volume belongs to another Instagram profile. Publishing blocked.")
+            c.execute("INSERT OR REPLACE INTO runtime VALUES('studio-public-name',?)", (self.name,))
+            c.execute("INSERT OR REPLACE INTO runtime VALUES('ig-token',?)", (store.pack(data).decode(),))
 
     def _call(self, method, path, params=None, data=None, refresh=False):
         try:
@@ -205,7 +226,12 @@ class Instagram:
             for item in rows:
                 values = item.get("values", [])
                 value = values[-1].get("value") if values else (item.get("total_value") or {}).get("value")
-                if item.get("name") in names and isinstance(value, (int, float)) and value >= 0:
+                if (
+                    item.get("name") in names
+                    and type(value) in (int, float)
+                    and 0 <= value <= 1e18
+                    and math.isfinite(value)
+                ):
                     result[item["name"]] = value
 
         query(METRICS)

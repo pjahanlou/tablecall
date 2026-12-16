@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from tablecall.store import ROOT
 
+from .kitchen import icon
 from .library import IDS, SUBJECTS
 from .sound import make_score
 from .typeset import block, ease, font, label, lettering
@@ -187,9 +188,14 @@ def field(im, d, s, p, n, u):
     if n in (2, 3):
         ink, bg, accent = (PAPER, RED, LEMON) if n == 2 else (BROWN, LEMON, RED)
         d.rectangle((0, 0, W, H), fill=bg)
-        label(im, "ASK THE KITCHEN", 510, 302, 42, ink, "mono")
-        burst(d, 508, 587, 198 + 9 * math.sin(4 * u), u, accent)
-        label(im, "0" + str(n - 1), 507, 571, 147, bg, "serif")
+        if p.get("version", 1) >= 3:
+            label(im, "0" + str(n - 1) + "   /   ASK THE KITCHEN", 510, 288, 42, ink, "mono")
+            burst(d, 508, 570, 217 + 7 * math.sin(4 * u), u, accent)
+            center(im, icon(IDS[p["subject"]], n - 2, 368, int(u * 13)), 508, 570 + 56 * (1 - ease(u / 0.45)))
+        else:
+            label(im, "ASK THE KITCHEN", 510, 302, 42, ink, "mono")
+            burst(d, 508, 587, 198 + 9 * math.sin(4 * u), u, accent)
+            label(im, "0" + str(n - 1), 507, 571, 147, bg, "serif")
         block(im, s.first if n == 2 else s.second, 504, 1080, 845, 532, 116, ink, "bold", u + 0.13, accent)
         mark(d, 232, 1408, 550, u, accent)
         return ink
@@ -229,13 +235,30 @@ def ticket(im, d, s, p, n, u):
         d.line((x, 1330 + y, x + 16, 1330 + y), fill=BROWN, width=4)
     if n == 0:
         block(im, p["hook"], 511, 710 + y, 787, 413, 106, BROWN, "serif", u + 0.32, RED)
-        center(im, art("phone", 504), 515, 1122 + y)
+        if p.get("version", 1) >= 3:
+            # An editorial photo, pinned flat against the printed ticket.
+            py = 1119 + y + round(35 * (1 - ease(u / 0.36)))
+            box(d, 517, py + 8, 655, 326, 22, BROWN)
+            box(d, 509, py, 655, 326, 22, PAPER)
+            center(im, art(s.image, 624, 294), 509, py)
+            d.polygon(((390, py - 179), (612, py - 202), (621, py - 144), (397, py - 122)), fill="#ffe179")
+            for j in range(3):
+                tip = ease((u - 0.69 - j * 0.08) / 0.26)
+                if tip > 0:
+                    y0 = py - 47 + j * 50
+                    d.line((854, y0, 854 + 55 * tip, y0 + (j - 1) * 32 * tip), width=10, fill=RED)
+        else:
+            center(im, art("phone", 504), 515, 1122 + y)
     elif n == 1:
         tag(im, "ON THE MENU", 510, 602 + y, PAPER, BROWN, 35)
         block(im, s.food, 505, 787 + y, 770, 229, 142, RED, "italic", u + 0.15)
         block(im, s.reveal, 508, 1111 + y, 768, 333, 79, BROWN, "sans", u - 0.1)
     elif n in (2, 3):
-        label(im, "0" + str(n - 1) + " / 02", 510, 633 + y, 104, RED, "mono")
+        if p.get("version", 1) >= 3:
+            center(im, icon(IDS[p["subject"]], n - 2, 275, int(u * 13)), 313, 620 + y)
+            label(im, "0" + str(n - 1) + " / 02", 649, 620 + y, 80, RED, "mono")
+        else:
+            label(im, "0" + str(n - 1) + " / 02", 510, 633 + y, 104, RED, "mono")
         block(im, [s.first, s.second][n - 2], 509, 1001 + y, 768, 498, 96, BROWN, "serif", u + 0.18)
         mark(d, 275, 1288 + y, 464, u, RED)
     else:
@@ -310,7 +333,10 @@ def screen(im, d, s, p, n, u):
         d.rectangle((0, 0, W, H), fill=LEMON if n == 3 else PINK)
         label(im, "EXAMPLE QUESTION   /   0" + str(n - 2), 508, 317, 37, NAVY, "mono")
         block(im, s.first if n == 3 else s.second, 504, 744, 834, 625, 113, NAVY, "bold", u + 0.16, RED)
-        center(im, art("phone", 467), 505, 1281)
+        if p.get("version", 1) >= 3:
+            center(im, icon(IDS[p["subject"]], n - 3, 477, int(u * 13)), 505, 1292 + 45 * (1 - ease(u / 0.5)))
+        else:
+            center(im, art("phone", 467), 505, 1281)
         mark(d, 300, 1062, 404, u, NAVY)
         return NAVY
     return PAPER
@@ -423,6 +449,7 @@ def render(p, path):
         ticket_bg.cache_clear()
         backdrop.cache_clear()
         art.cache_clear()
+        icon.cache_clear()
         lettering.cache_clear()
         gc.collect()
         subprocess.run(

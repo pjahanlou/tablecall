@@ -709,6 +709,42 @@ legend {
   margin-top: 10px;
   font-size: 14px;
 }
+.feedback {
+  margin-block: 13px 5px;
+  background: #f6efe5;
+  border-radius: 16px;
+  padding: 18px;
+}
+.sheet .feedback h3 {
+  font-size: 17px;
+  margin: 0 0 6px;
+}
+.sheet .feedback p {
+  font-size: 14px;
+  margin: 0;
+  line-height: 1.5;
+  color: #554537;
+}
+.feedback > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.feedback button {
+  border: 1px solid #c7b8a6;
+  background: #fffaf4;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 650;
+  padding: 8px 11px;
+  min-height: 46px;
+  flex: 1 1 110px;
+}
+.feedback button:hover {
+  border-color: #b33218;
+  color: #a82e15;
+}
 .toast {
   position: fixed;
   bottom: 22px;

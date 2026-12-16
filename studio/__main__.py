@@ -7,14 +7,18 @@ from datetime import date, datetime
 
 from tablecall.store import SF, Store
 
+from .evidence import evidence
 from .instagram import Instagram, Problem
 from .learning import insights
+from .links import public_links
 from .runtime import exclusive, history, prepare, publishing, serve, tick
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=["draft", "report", "account", "tick", "serve", "launch"])
+    p.add_argument(
+        "action", choices=["draft", "report", "account", "tick", "serve", "launch", "links", "evidence"]
+    )
     p.add_argument("--day", type=date.fromisoformat, help="Draft only. Default is the current Pacific day.")
     a = p.parse_args()
     if a.day and a.action != "draft":
@@ -25,6 +29,12 @@ def main():
     if a.action == "account":
         g = Instagram(s)
         print("Authenticated account @" + g.name + " · publishing switch " + ("on" if publishing() else "off"))
+        return
+    if a.action == "links":
+        print(json.dumps(public_links(s), indent=2))
+        return
+    if a.action == "evidence":
+        print(json.dumps(evidence(s), indent=2, ensure_ascii=False))
         return
     if a.action == "report":
         print(json.dumps(insights(history(s)), indent=2, ensure_ascii=False))
@@ -37,7 +47,10 @@ def main():
         elif a.action == "launch":
             if not publishing():
                 raise Problem("Complete the live checklist before using launch")
+            launch_day = datetime.now(SF).date()
             for i in range(60):
+                if datetime.now(SF).date() != launch_day:
+                    raise Problem("Daily window ended. Check the current batch before launching.")
                 tick(s, launch=True)
                 rows = [r for r in history(s) if r["day"] == datetime.now(SF).date().isoformat()]
                 if len(rows) == 3 and all(r["state"] == "published" for r in rows):

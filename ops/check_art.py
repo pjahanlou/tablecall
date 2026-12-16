@@ -36,7 +36,7 @@ def check():
                 hook=library.hook_for(library.SUBJECTS[subject], style),
                 code=library.key_code("2026-12-16", 0, subject),
                 seconds=18,
-                version=2,
+                version=3,
             )
             if not all(line in narration.index() for line in narration.script(p)):
                 raise ValueError(f"Missing narration for {p['code']}")

@@ -636,6 +636,7 @@ export function Result({
   }, [r.id, r.status, r.seen]);
   async function act(action: string) {
     try {
+      error("");
       await api("requests/" + r.id + "/" + action, {});
       if (action === "delete") onBack();
       await refresh();
@@ -675,7 +676,11 @@ export function Result({
           )}
           {states[r.status]}
         </h3>
-        <p>{explain[r.status]}</p>
+        <p>
+          {r.provider_disputed
+            ? "The provider’s call log doesn’t match this request. We’ve withheld the reply. Check the restaurant’s official contact details before asking again."
+            : explain[r.status]}
+        </p>
         {r.status === "queued" && <b>Scheduled · {when(r.due)}</b>}
         {offline && <p>Connection interrupted. Reconnecting…</p>}
       </div>
@@ -685,7 +690,9 @@ export function Result({
           <p>
             {when(r.started)}
             <br />
-            {r.role ? r.role + " · role self-reported" : "No role confirmed"}
+            {r.role && !r.role.includes("unclear")
+              ? r.role + " · role self-reported"
+              : "No role confirmed"}
             {r.consent && (
               <>
                 <br />
@@ -701,10 +708,26 @@ export function Result({
             {r.provider_checked && (
               <>
                 <br />
-                Call log checked · {when(r.provider_checked)}
+                Call log matched · {when(r.provider_checked)}
+                {!!r.provider_seconds && " · " + r.provider_seconds + " sec"}
               </>
             )}
+            {r.reference &&
+              !active(r) &&
+              !r.provider_checked &&
+              !r.provider_disputed && (
+                <>
+                  <br />
+                  Provider log not yet matched
+                </>
+              )}
           </p>
+          {r.provider_checked && (
+            <p className="fine">
+              The log confirms the call details. It can’t verify an ingredient
+              or kitchen practice.
+            </p>
+          )}
         </>
       )}
       <Source r={r} />
@@ -742,12 +765,40 @@ export function Result({
             precautions and anything left unanswered. If unsure, don’t rely on
             this reply.
           </p>
-          <a className="primary" href={"tel:" + r.number}>
-            <PhoneCall size={18} />
-            Call {tel(r.number)} yourself
-          </a>
+          {!r.provider_disputed && (
+            <a className="primary" href={"tel:" + r.number}>
+              <PhoneCall size={18} />
+              Call {tel(r.number)} yourself
+            </a>
+          )}
           <CopyQuestions p={p} r={r} onCard={() => show(true)} />
         </>
+      )}
+      {r.seen && r.questions.some((q) => q.confirmed) && (
+        <div className="feedback">
+          {r.feedback ? (
+            <p role="status">
+              Thanks for letting us know{" "}
+              {r.feedback === "helped"
+                ? "the reply helped you plan."
+                : "you still had questions."}
+            </p>
+          ) : (
+            <>
+              <h3>Did this reply help you plan?</h3>
+              <p>
+                Optional. We save one choice with this request. If you chose a
+                Reel, we also count it in that video’s totals.
+              </p>
+              <div>
+                <button onClick={() => act("helped")}>Yes, it helped</button>
+                <button onClick={() => act("missing")}>
+                  Still missing details
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       )}
       <p className="fine">Private to this browser until {when(r.expires)}.</p>
       {err && <p role="alert">{err}</p>}

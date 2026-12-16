@@ -12,7 +12,7 @@ from tests.test_calls import NOW, PLACE, SITE, hook, turn
 from tests.test_calls import live as live
 
 
-@pytest.mark.parametrize("example", ["unanswered", "inconclusive"])
+@pytest.mark.parametrize("example", ["unanswered", "inconclusive", "feedback"])
 def test_end_to_end_browser(live, store, example, monkeypatch):
     monkeypatch.setitem(PLACES, PLACE, dict(PLACES[PLACE], name="Test kitchen", street="Test location"))
     with sync_playwright() as pw:
@@ -52,6 +52,13 @@ def test_end_to_end_browser(live, store, example, monkeypatch):
         calls.reserve(store, NOW)
         if example == "unanswered":
             hook(live, key, "status", CallStatus="no-answer")
+        elif example == "feedback":
+            hook(live, key, "start")
+            hook(live, key, "turn-1", Digits="1")
+            turn(live, key, 2, "test", "0.2")
+            turn(live, key, 3, "TEST_ONLY_PLACEHOLDER")
+            turn(live, key, 4, "yes")
+            hook(live, key, "status", CallStatus="completed")
         else:
             hook(live, key, "start")
             hook(live, key, "turn-1", Digits="1")
@@ -59,10 +66,17 @@ def test_end_to_end_browser(live, store, example, monkeypatch):
             turn(live, key, 3, "", "0")
             turn(live, key, 4, "", "0")
         p.get_by_text("No answer" if example == "unanswered" else "More to confirm", exact=True).wait_for()
-        assert p.locator(".question").count() == 3 and not p.locator("blockquote").count()
+        assert p.locator(".question").count() == 3
+        if example == "feedback":
+            assert p.locator("blockquote").count() == 1
+            p.get_by_role("button", name="Still missing details").click()
+            p.get_by_text("Thanks for letting us know you still had questions.").wait_for()
+            assert live.get("/api/requests").json()[0]["feedback"] == "missing"
+        else:
+            assert not p.locator("blockquote").count() and not p.locator(".feedback").count()
         assert p.locator(".caution").count() == 3
         assert not faults, faults
-        if folder := os.getenv("EXAMPLE_DIR"):
+        if example != "feedback" and (folder := os.getenv("EXAMPLE_DIR")):
             # Explain fixture provenance outside the app; never present this as a live call.
             path = Path(folder)
             path.mkdir(exist_ok=True, parents=True)
