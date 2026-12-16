@@ -7,6 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from playwright.sync_api import sync_playwright
 
+from ops.offline import write
 from tablecall.questions import Selection, questions
 from tablecall.store import PLACES, ROOT
 
@@ -14,6 +15,37 @@ from tablecall.store import PLACES, ROOT
 class Quiet(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
+
+
+def test_portable_file_is_self_contained(tmp_path):
+    target = tmp_path / "Tablecall guide.html"
+    write(target)
+    first = target.read_bytes()
+    write(target)
+    assert target.read_bytes() == first
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
+        p = b.new_page(viewport={"width": 360, "height": 760}, reduced_motion="reduce")
+        p.set_default_timeout(6000)
+        p.context.set_offline(True)
+        problems = []
+        p.on("pageerror", lambda e: problems.append(str(e)))
+        p.on("request", lambda r: problems.append(r.url[:80]) if r.url.startswith("http") else None)
+        # Read the complete artifact with networking disabled. Managed Chromium can
+        # block file:// navigation independently of the document's own contents.
+        p.set_content(target.read_text(), wait_until="load")
+        p.locator(".restaurant").first.click()
+        assert p.locator("dialog .record").is_visible()
+        p.get_by_text("Peanuts", exact=True).click()
+        p.get_by_text("Review questions").click()
+        p.get_by_text("Show questions to staff").click()
+        assert "Peanuts" in p.locator(".staffcard").inner_text()
+        assert p.locator(".staffcard li").count() == 3
+        notices = p.locator("#third-party-notices").evaluate("el=>el.content.textContent")
+        files = list((ROOT / "web/public/licenses").glob("*.txt"))
+        assert files and all(file.read_text().strip() in notices for file in files)
+        assert not problems
+        b.close()
 
 
 @pytest.fixture(scope="module")
