@@ -54,7 +54,7 @@ def capture():
                     if code == "oil":
                         p.locator("dialog fieldset").first.screenshot(path=out / "choose.png")
                         p.locator("dialog fieldset").nth(1).screenshot(path=out / "choose-dish.png")
-                        geometry["dish"] = p.get_by_text("Specific dish", exact=True).evaluate(point)
+                        geometry["dish"] = p.get_by_text("Dish or ingredient", exact=True).evaluate(point)
                     trigger = p.get_by_text(subject.avoid, exact=True)
                     if not trigger.count():
                         trigger = p.locator("dialog fieldset").first.locator(".text")
@@ -65,7 +65,7 @@ def capture():
                         p.locator("dialog fieldset").first.locator(".text").click()
                     else:
                         p.get_by_text(subject.avoid, exact=True).click()
-                    p.get_by_text("Specific dish", exact=True).click()
+                    p.get_by_text("Dish or ingredient", exact=True).click()
                     p.fill("#dish", subject.food.lower())
                     geometry[code]["text"] = p.locator("#dish").evaluate("""el=>{
                         const field=el.closest("fieldset").getBoundingClientRect(),rect=el.getBoundingClientRect()

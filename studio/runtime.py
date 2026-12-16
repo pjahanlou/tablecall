@@ -16,61 +16,74 @@ from tablecall.store import DAY, SF, Store
 from .instagram import Instagram, Problem, configured, read_setting, setting
 from .library import plan
 
+EVENTS = (
+    "visit",
+    "review",
+    "copy",
+    "share",
+    "card",
+    "offer",
+    "submitted",
+    "response",
+    "answered",
+    "unanswered",
+    "inconclusive",
+    "declined",
+    "failed",
+    "delivered",
+    "complete_opened",
+    "matched_opened",
+    "matched_complete",
+    "helped",
+    "missing",
+)
+
+
+def funnel(plan, counts):
+    events = {k: counts.get(k, 0) for k in EVENTS}
+    if not (events["offer"] or events["submitted"]):
+        # No known opportunity to request a call. Do not count a provider outage as conversion failure.
+        for kind in set(events) - {"review", "offer", "visit", "card", "copy", "share"}:
+            events[kind] = None
+    if plan.get("version", 1) < 2:
+        for kind in ("card", "copy", "share", "complete_opened"):
+            events[kind] = None
+    if plan.get("measurement", 0) < 3:
+        for kind in ("matched_opened", "matched_complete", "helped", "missing"):
+            events[kind] = None
+    if not events["delivered"]:
+        events["helped"] = events["missing"] = None
+    elif not events["matched_opened"]:
+        # A receipt can open before its carrier log is available.
+        events["matched_opened"] = events["matched_complete"] = None
+    return events
+
 
 def history(store):
     with store.db() as c:
         rows = [dict(v) for v in c.execute("SELECT * FROM campaigns ORDER BY day DESC,slot LIMIT 270")]
-        counts = {}
+        retention = c.execute("SELECT value FROM runtime WHERE key='metrics-cutoff'").fetchone()
+        cutoff = int(retention[0]) if retention else 0
+        counts, samples = {}, {}
         for v in c.execute("SELECT code,kind,sum(n) n FROM events GROUP BY code,kind"):
             counts.setdefault(v["code"], {})[v["kind"]] = v["n"]
+        # Only retain the two comparison windows in memory. The export can read every observation.
+        for v in c.execute("""SELECT o.* FROM observations o JOIN campaigns c ON c.code=o.code
+            WHERE o.observed-c.published BETWEEN 14400 AND 28799
+               OR o.observed-c.published BETWEEN 86400 AND 115199 ORDER BY o.observed"""):
+            data = json.loads(v["metrics"])
+            raw = data.pop("_counts", None)
+            events = {k: raw.get(k) for k in EVENTS} if isinstance(raw, dict) else None
+            samples.setdefault(v["code"], []).append(dict(at=v["observed"], metrics=data, events=events))
     for r in rows:
         r["plan"] = json.loads(r["plan"])
         r["metrics"] = json.loads(r["metrics"]) if r["metrics"] else None
-        r["events"] = (
-            {
-                k: counts.get(r["code"], {}).get(k, 0)
-                for k in (
-                    "visit",
-                    "review",
-                    "copy",
-                    "share",
-                    "card",
-                    "offer",
-                    "submitted",
-                    "response",
-                    "answered",
-                    "unanswered",
-                    "inconclusive",
-                    "declined",
-                    "failed",
-                    "delivered",
-                    "complete_opened",
-                    "matched_opened",
-                    "matched_complete",
-                    "helped",
-                    "missing",
-                )
-            }
-            if r["published"]
-            else None
-        )
-        if r["events"] and not (r["events"]["offer"] or r["events"]["submitted"]):
-            # No known opportunity to request a call. Do not count a provider outage as conversion failure.
-            for kind in set(r["events"]) - {"review", "offer", "visit", "card", "copy", "share"}:
-                r["events"][kind] = None
-        if r["events"] and r["plan"].get("version", 1) < 2:
-            for kind in ("card", "copy", "share", "complete_opened"):
-                r["events"][kind] = None
-        events = r["events"]
-        if events:
-            if r["plan"].get("measurement", 0) < 3:
-                for kind in ("matched_opened", "matched_complete", "helped", "missing"):
-                    events[kind] = None
-            if not events["delivered"]:
-                events["helped"] = events["missing"] = None
-            elif not events["matched_opened"]:
-                # A receipt can open before its carrier log is available.
-                events["matched_opened"] = events["matched_complete"] = None
+        code = r["code"]
+        totals = counts.get(code, {})
+        in_scope = r["published"] and r["published"] > cutoff
+        r["events"] = funnel(r["plan"], totals) if in_scope else None
+        r["log_conflict"] = bool(totals.get("disputed"))
+        r["windows"] = samples.get(code, []) if in_scope else []
     return rows
 
 
@@ -198,7 +211,9 @@ def advance(store, g, r, now):
     elif state == "published":
         data = g.metrics(r["media_id"])
         with store.db(True) as c:
-            c.execute("INSERT OR REPLACE INTO observations VALUES(?,?,?)", (k, now, json.dumps(data)))
+            counts = dict(c.execute("SELECT kind,sum(n) FROM events WHERE code=? GROUP BY kind", (k,)))
+            sample = dict(data, _counts=funnel(r["plan"], counts))
+            c.execute("INSERT OR REPLACE INTO observations VALUES(?,?,?)", (k, now, json.dumps(sample)))
             c.execute(
                 "UPDATE campaigns SET metrics=?,synced=?,issue=NULL,changed=? WHERE code=?",
                 (json.dumps(data), now, now, k),

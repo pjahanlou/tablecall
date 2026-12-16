@@ -67,6 +67,11 @@ def questions(s):
         ),
         "cross_contact": f"Could {allergens} come into contact with {'the ' + s.dish if s.dish else 'other food'} through shared surfaces, pans or utensils? What precautions can you take?",
         "fryer": f"Do you share fryer oil or equipment with anything that contains {allergens}?",
+        "labels": (
+            f"Do any package labels or supplier notes for {s.dish} mention {allergens}, including warnings about traces?"
+            if s.dish
+            else f"Can you check package labels or supplier notes for {allergens}, including warnings about traces?"
+        ),
     }
     return [{"topic": t, "question": prompts[t]} for t in TOPICS if t in s.topics]
 

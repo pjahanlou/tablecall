@@ -42,7 +42,7 @@ def test_end_to_end_browser(live, store, example, monkeypatch):
         assert p.locator(".restaurant").count() == 1
         p.get_by_role("button", name="Test kitchen", exact=False).first.click()
         p.get_by_text("Peanuts", exact=True).click()
-        p.get_by_text("Specific dish", exact=True).click()
+        p.get_by_text("Dish or ingredient", exact=True).click()
         p.get_by_role("button", name="Test tacos", exact=True).click()
         p.get_by_text("Review questions").click()
         p.get_by_text("How the call starts", exact=True).click()

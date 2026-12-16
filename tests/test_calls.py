@@ -39,6 +39,7 @@ def client(store):
 
 @pytest.fixture
 def live(store, monkeypatch):
+    monkeypatch.setitem(PLACES, PLACE, dict(PLACES[PLACE], name="Test kitchen", street="Test location"))
     for k, v in dict(
         PUBLIC_ORIGIN=SITE,
         TWILIO_ACCOUNT_SID="AC" + "2" * 32,
@@ -60,7 +61,7 @@ def live(store, monkeypatch):
                 PLACE,
                 TO,
                 SITE,
-                "test reference",
+                calls.permission_for(store, PLACE, TO, SITE, "test reference"),
                 NOW - 60,
                 NOW + DAY,
                 780,
@@ -291,9 +292,14 @@ def test_queue_reserves_global_capacity(live, store):
     second = list(PLACES)[1]
     with store.db(True) as db:
         db.execute(
-            """INSERT INTO restaurants SELECT ?,?,source,permission,verified,expires,
+            """INSERT INTO restaurants SELECT ?,?,source,?,verified,expires,
             opens,closes,days,optout,dishes FROM restaurants WHERE place=?""",
-            (second, "+14155550103", PLACE),
+            (
+                second,
+                "+14155550103",
+                calls.permission_for(store, second, "+14155550103", SITE, "test reference"),
+                PLACE,
+            ),
         )
     other = client(store)
     second_pick = {**PICK, "place": second}
@@ -449,8 +455,31 @@ def test_unspecified_role_and_generic_response():
     assert "unclear" in calls.role("My manager said so")
     assert "unclear" in calls.role("I can get the chef")
     assert calls.role("Kitchen staff") == "Kitchen staff"
-    for topic in PICK["topics"] + ["fryer"]:
+    for topic in PICK["topics"] + ["fryer", "labels"]:
         assert calls.clarification({"topic": topic, "text": "Sounds good to me"}, PICK["allergens"])
+
+
+def test_ingredient_labels_are_separate_and_bounded(live):
+    selection = {**PICK, "topics": ["ingredients", "labels", "cross_contact", "fryer"]}
+    review = live.post("/api/review", json=selection).json()
+    assert review["token"] and len(review["questions"]) == 4
+    assert "four questions" in review["opening"]
+    question = review["questions"][-1]
+    assert question["topic"] == "labels" and all(
+        v in question["question"] for v in ("Test tacos", "peanuts", "tree nuts", "warnings")
+    )
+    assert (
+        live.post(
+            "/api/review", json={**selection, "topics": selection["topics"] + ["accommodations"]}
+        ).status_code
+        == 422
+    )
+    assert calls.clarification({**question, "text": "test keywords peanuts tree nuts"}, PICK["allergens"])
+    assert calls.clarification({**question, "text": "test keyword label peanuts"}, PICK["allergens"])
+    assert not calls.clarification(
+        {**question, "text": "test keywords label peanuts tree nuts"}, PICK["allergens"]
+    )
+    assert calls.clarification({**question, "text": "test label may contain peanuts tree nuts"}, PICK["allergens"])
 
 
 def test_until_conversation_finishes_no_answer_or_role_escapes(live, store):
@@ -516,6 +545,51 @@ def test_no_qualifiers_in_confirmation_or_assumptions_about_role():
         "no worries",
     ):
         assert calls.uncertain(s)
+
+
+def test_context_answers_use_only_the_approved_scope():
+    data = dict(PICK, consent=NOW, number=TO, owner="private_test")
+    for s in ("What's the allergy?", "Which dish?", "What are they allergic to again?"):
+        context = calls.context_request(s, data)
+        assert "peanuts or tree nuts" in context and "Test tacos" in context
+        assert TO not in context and "private_test" not in context
+        assert "whole kitchen" in calls.context_request(s, dict(data, dish=""))
+    for s in ("How severe is it?", "Can they have traces?", "How bad is their allergy?"):
+        assert "can’t speak to severity" in calls.context_request(s, data)
+    for s in ("Can I get a name?", "What's their reservation?", "What time are they coming?"):
+        assert "personal details" in calls.context_request(s, data)
+    assert "automated assistant" in calls.context_request("Are you a person?", data)
+    assert "preparation" in calls.context_request("What's cross contact?", data)
+    assert calls.context_request("test keyword cross-contact", data) is None
+
+
+def test_questions_from_staff_are_never_quoted_as_answers(live, store):
+    key = start(live, store)
+    asked = turn(live, key, 3, "How severe is it?")
+    assert "severity" in asked.find("Gather/Say").text
+    assert "Test tacos" in asked.find("Gather/Say").text
+    turn(live, key, 4, "fixture peanuts tree nuts")
+    confirmation = turn(live, key, 5, "Who is this?")
+    assert "automated assistant" in confirmation.find("Say").text
+    assert "fixture peanuts tree nuts" in confirmation.find("Say").text
+    assert "yes or no" in confirmation.find("Gather/Say").text
+    turn(live, key, 6, "Yes")
+    assert turn(live, key, 7, "What is their name?").find("Hangup") is not None
+    row = live.get("/api/requests").json()[0]
+    assert row["status"] == "inconclusive"
+    assert row["questions"][0]["text"] == "fixture peanuts tree nuts"
+    assert all("text" not in q for q in row["questions"][1:])
+    assert all(x not in str(row) for x in ("severity", "Who is this", "their name"))
+
+
+def test_pause_and_lookup_require_new_speech_consent(live, store):
+    key = start(live, store)
+    ask = turn(live, key, 3, "Let me check that for you")
+    assert ask.find("Gather").get("input") == "dtmf"
+    assert ask.find("Pause") is not None
+    turn(live, key, 4, "fixture after no keypad consent")
+    row = live.get("/api/requests").json()[0]
+    assert row["status"] == "unanswered" and "fixture" not in str(row)
 
 
 def test_automatic_read_only_matching_and_no_resurrection(live, store, monkeypatch):
@@ -634,6 +708,7 @@ def test_proof_credit_orders_and_voluntary_feedback(live, store, monkeypatch, or
     with pytest.raises(ValueError, match="identity"):
         ops.reconcile(store, now=NOW + 60)
     assert history(store)[0]["events"]["matched_complete"] is None
+    assert history(store)[0]["log_conflict"]
     assert ops.audit(store)["optional_feedback_on_visible_receipts"] is None
     assert live.post(url + "delete", json={}).is_success
     assert history(store)[0]["events"]["helped"] == 1
@@ -651,3 +726,30 @@ def test_introduction_is_bound_to_the_diners_approval(live, store, monkeypatch):
     assert calls.reserve(store, NOW)
     intro = hook(live, key, "start")
     assert intro.find("Say").text + intro.find("Gather/Say").text == review["opening"]
+
+
+@pytest.mark.parametrize("field", ["record", "dba", "street", "name"])
+def test_identity_change_pauses_calls_and_keeps_receipt(live, store, monkeypatch, field):
+    queue(live)
+    before = calls.location(PLACE)
+    monkeypatch.setitem(PLACES, PLACE, {**PLACES[PLACE], field: "DIFFERENT"})
+    assert not calls.reserve(store, NOW)
+    assert not any(q["available"] for q in live.get("/api/bootstrap").json()["places"])
+    assert live.post("/api/review", json=PICK).json()["token"] is None
+    receipt = live.get("/api/requests").json()[0]
+    assert receipt["status"] == "failed" and receipt["location"] == before
+    assert not ops.audit(store)["attempts"]
+
+
+def test_withdrawal_during_call_suppresses_all_unshared_wording(live, store):
+    key = start(live, store)
+    turn(live, key, 3, "test keywords peanuts and tree nuts")
+    turn(live, key, 4, "yes")
+    ops.pause(store, PLACE)
+    row = live.get("/api/requests").json()[0]
+    assert row["status"] == "declined" and "role" not in row
+    assert turn(live, key, 5, "new test").find("Hangup") is not None
+    with store.db() as c:
+        data = store.unpack(c.execute("SELECT * FROM requests").fetchone())
+        assert all("text" not in q and "confirmed" not in q for q in data["questions"])
+        assert "role" not in data and "consent" not in data

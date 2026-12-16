@@ -67,7 +67,7 @@ ALLERGENS = (
     "Lobster",
     "Mollusks",
 )
-TOPICS = ("ingredients", "accommodations", "cross_contact", "fryer")
+TOPICS = ("ingredients", "accommodations", "cross_contact", "fryer", "labels")
 
 
 def slug(v):
@@ -213,7 +213,14 @@ class Store:
                 "UPDATE attempts SET place=NULL,number_hash=NULL WHERE created<? AND place IS NOT NULL",
                 (now - TTL,),
             )
-            c.execute("DELETE FROM events WHERE day<date('now','-180 days')")
+            cutoff = now - 180 * DAY
+            c.execute("DELETE FROM events WHERE day<date(?,'unixepoch')", (cutoff,))
+            c.execute("DELETE FROM observations WHERE observed<=?", (cutoff,))
+            c.execute(
+                """INSERT INTO runtime VALUES('metrics-cutoff',?)
+                   ON CONFLICT(key) DO UPDATE SET value=max(cast(value AS INTEGER),?)""",
+                (str(cutoff), cutoff),
+            )
 
     def id(self):
         return secrets.token_urlsafe(22)

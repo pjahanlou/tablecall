@@ -64,7 +64,7 @@ def performance(analysis):
     ]
     if posts:
         page.append(f"""<h2>Attention and requests</h2>
-            <p>{measured} of {len(posts)} posts have watch data after 24 hours and at least 100 accounts reached. Compare similar ages. Public playback needs a separate check.</p>
+            <p>{measured} of {len(posts)} posts have watch data at 24–32 hours and at least 100 accounts reached. The table uses latest totals. Public playback needs a separate check.</p>
             <div class="scroll" role="region" aria-label="Reel outcomes" tabindex="0"><table>
             <caption>Latest 21 posts · a dash means unavailable</caption>
             <thead><tr><th>Hook</th><th>Age at check</th><th>Reach</th><th>Watch / length</th><th>Previews</th><th>Offers</th><th>Requests</th><th>Opened</th><th>Matched &amp; complete</th></tr></thead><tbody>""")
@@ -81,7 +81,9 @@ def performance(analysis):
             )
         page.append("</tbody></table></div>")
     if analysis["cohorts"]:
-        page.append('<h2>Opening styles</h2><div class="cohort">')
+        page.append(
+            '<h2>Opening styles</h2><p>Each post contributes its first qualifying check from 24 to 32 hours. The opening comparison excludes call outcomes for any Reel with a disputed phone record.</p><div class="cohort">'
+        )
         for key, group in analysis["cohorts"].items():
             page.append(f"""<article><div class="label">{h(key)} · {group["reels"]} posts</div>
                 <strong>{percentage(group["median_watch_ratio"])}</strong> median watch / length

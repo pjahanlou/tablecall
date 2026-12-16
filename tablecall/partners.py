@@ -104,7 +104,18 @@ def enroll(store, c, place, number, source, permission, now, expires, a, b, days
         ON CONFLICT(place) DO UPDATE SET number=excluded.number,source=excluded.source,permission=excluded.permission,
         verified=excluded.verified,expires=excluded.expires,opens=excluded.opens,closes=excluded.closes,
         days=excluded.days,dishes=excluded.dishes""",
-        (place, number, source, store.pack(permission), now, expires, a, b, days, json.dumps(menu)),
+        (
+            place,
+            number,
+            source,
+            calls.permission_for(store, place, number, source, permission),
+            now,
+            expires,
+            a,
+            b,
+            days,
+            json.dumps(menu),
+        ),
     )
 
 
@@ -129,7 +140,9 @@ def invite(store, place, number, source, slots, dishes):
     options = sorted(set(options))
     token = store.id()
     key = store.id()
-    data = store.pack(dict(number=number, source=source, dishes=menu, slots=options, terms=TERMS))
+    data = store.pack(
+        dict(number=number, source=source, location=calls.location(place), dishes=menu, slots=options, terms=TERMS)
+    )
     with store.db(True) as c:
         eligible(store, c, place, number, now)
         if c.execute("SELECT 1 FROM restaurants WHERE place=? AND expires>?", (place, now)).fetchone():
@@ -177,7 +190,14 @@ def choose(store, choice, now):
         state = r["state"]
         remaining = [v for v in p["slots"] if v > now]
         if choice.action == "accept":
-            if state != "pending" or choice.slot not in remaining or not choice.agree or p["terms"] != TERMS:
+            if (
+                state != "pending"
+                or choice.slot not in remaining
+                or not choice.agree
+                or p["terms"] != TERMS
+                or not p.get("location")
+                or p["location"] != calls.location(r["place"])
+            ):
                 raise ValueError("Please review the current invitation and choose a future window.")
             state = "accepted"
             p["slot"] = choice.slot
@@ -194,12 +214,10 @@ def choose(store, choice, now):
                 c.execute("INSERT OR IGNORE INTO suppressed VALUES(?)", (k,))
             if r["state"] == "active":
                 c.execute("UPDATE restaurants SET optout=1 WHERE place=?", (r["place"],))
-                c.execute(
-                    "UPDATE requests SET status='cancelled',changed=? WHERE place=? AND status='queued'",
-                    (now, r["place"]),
-                )
+                calls.withdraw_active(store, c, r["place"], now)
             c.execute("UPDATE invitations SET state=?,replied=? WHERE id=?", (state, now, r["id"]))
-        place = PLACES[r["place"]]
+        # A retired location can still read and withdraw its original consent.
+        place = p.get("location") or PLACES.get(r["place"]) or {"name": "Former listing", "street": ""}
         return dict(
             name=place["name"],
             street=place["street"],
@@ -222,7 +240,13 @@ def activate(store, identifier, permission):
         if not r or not r["replied"] or r["expires"] < now + 300:
             raise ValueError("A current accepted invitation is required")
         p = store.unpack(r)
-        if p["terms"] != TERMS or p["slot"] not in p["slots"] or r["expires"] != p["slot"] + WINDOW:
+        if (
+            p["terms"] != TERMS
+            or p["slot"] not in p["slots"]
+            or r["expires"] != p["slot"] + WINDOW
+            or not p.get("location")
+            or p["location"] != calls.location(r["place"])
+        ):
             raise ValueError("Permission details changed")
         menu = validate(r["place"], p["number"], p["source"], p["dishes"])
         start = datetime.fromtimestamp(p["slot"], SF)

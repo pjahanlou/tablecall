@@ -52,6 +52,7 @@ def public_result(store, row):
     finished = row["status"] in ("answered", "inconclusive") and not disputed
     fields = (
         "dish",
+        "location",
         "scope",
         "allergens",
         "role",
@@ -91,9 +92,9 @@ def public_result(store, row):
     return result
 
 
-def availability(c, s, now):
+def availability(store, c, s, now):
     r = c.execute("SELECT * FROM restaurants WHERE place=?", (s.place,)).fetchone()
-    if not r or r["optout"] or r["expires"] <= now:
+    if not calls.registered(store, r) or r["expires"] <= now:
         return None, None, "This location hasn’t been verified for calls. You can still copy your questions."
     if not calls.capacity(c):
         return None, None, "Calling is paused. You can still copy your questions."
@@ -117,6 +118,8 @@ def sign(store, owner, s, r, due, expires):
         owner,
         s.model_dump(),
         questions(s),
+        calls.location(s.place),
+        r["source"],
         calls.introduction(s.place, len(s.topics)),
         r["number"],
         r["verified"],
@@ -242,7 +245,9 @@ def create_app(store=None, run_worker=True):
         now = current()
         with store.db() as c:
             entries = {
-                r["place"]: r for r in c.execute("SELECT * FROM restaurants WHERE expires>? AND optout=0", (now,))
+                r["place"]: r
+                for r in c.execute("SELECT * FROM restaurants WHERE expires>? AND optout=0", (now,))
+                if calls.registered(store, r)
             }
             can = calls.capacity(c)
             places = []
@@ -281,7 +286,7 @@ def create_app(store=None, run_worker=True):
         now = current()
         result = dict(questions=questions(selection), token=None, due=None)
         with store.db(True) as c:
-            r, due, error = availability(c, selection, now)
+            r, due, error = availability(store, c, selection, now)
             code = attributed(c, preview.code, owner)
             count(c, code, "review")
             if not error:
@@ -310,7 +315,7 @@ def create_app(store=None, run_worker=True):
             ).fetchone()
             if already:
                 return public_result(store, already)
-            r, actual, error = availability(c, s, now)
+            r, actual, error = availability(store, c, s, now)
             checked(
                 r
                 and exp > now
@@ -329,6 +334,7 @@ def create_app(store=None, run_worker=True):
             )
             p = dict(
                 **s.model_dump(),
+                location=calls.location(s.place),
                 questions=questions(s),
                 opening=calls.introduction(s.place, len(s.topics)),
                 number=r["number"],

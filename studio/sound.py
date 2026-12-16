@@ -15,9 +15,9 @@ def make_score(plan, path):
     seconds = plan["seconds"]
     seed = int(hashlib.sha256(plan["code"].encode()).hexdigest()[:8], 16)
     rng = np.random.default_rng(seed)
-    mode = ["field", "ticket", "screen"].index(plan["format"])
+    mode = ["field", "ticket", "screen", "counter"].index(plan["format"])
     # All the cuts sit on three-second boundaries.
-    beat = [0.5, 0.6, 0.375][mode]
+    beat = [0.5, 0.6, 0.375, 0.75][mode]
     transpose = seed % 5 - 2
     out = np.zeros((int(seconds * RATE), 2), dtype=np.float32)
 
@@ -78,6 +78,7 @@ def make_score(plan, path):
         [(38, 53, 57, 60, 64), (43, 53, 59, 62, 64), (36, 52, 55, 59, 62), (41, 52, 57, 60, 64)],
         [(41, 57, 60, 64, 67), (40, 55, 59, 62, 67), (38, 53, 57, 60, 64), (43, 55, 59, 62, 65)],
         [(36, 55, 59, 62, 64), (33, 55, 60, 64, 67), (38, 57, 60, 64, 65), (43, 53, 59, 62, 64)],
+        [(45, 55, 59, 60, 64), (38, 54, 57, 60, 64), (43, 54, 57, 59, 62), (40, 55, 59, 62, 66)],
     ][mode]
     for bar in range(int(seconds / (4 * beat)) + 1):
         root, *chord = chords[bar % 4]
@@ -89,13 +90,13 @@ def make_score(plan, path):
                     note,
                     beat * (2 if pulse == 0 else 0.84),
                     0.085,
-                    "keys",
+                    "mallet" if mode == 3 else "keys",
                     0.21 + 0.18 * j,
                 )
         for pulse, n in [(0, root), (1.54, root + 12), (2.45, root + 7), (3.48, root + 12)]:
             tone(anchor + pulse * beat, n, beat * 0.91, 0.33 if not pulse else 0.205, "bass")
         if bar != 3:
-            for pulse in [[0, 1.5, 2, 3.52], [0, 1.72, 2.56], [0, 2, 2.52]][mode]:
+            for pulse in [[0, 1.5, 2, 3.52], [0, 1.72, 2.56], [0, 2, 2.52], [0, 1.65, 2.5]][mode]:
                 kick(anchor + pulse * beat, 0.51 if pulse == 0 else 0.33)
             for pulse in [1, 3]:
                 clap(anchor + pulse * beat + 0.012)
@@ -114,6 +115,12 @@ def make_score(plan, path):
             for j in range(6):
                 hat(at + j * 0.036, 0.14)
                 tone(at + j * 0.036, 72 + j % 2, 0.065, 0.07, "mallet")
+        if mode == 3 and i < 5:
+            # Two short, inharmonic ceramic taps as the place setting arrives.
+            t = axis(0.31)
+            for delay, pitch, pan in ((0.2, 961, 0.3), (0.32, 1318, 0.7)):
+                ping = sum(np.sin(TAU * pitch * t * f) / f for f in (1, 1.47, 2.15))
+                add(at + delay, ping * np.exp(-t * 16) * np.minimum(1, t * 1200), 0.136, pan)
         if i == 0 or i == 5:
             for j, n in enumerate([76, 79]):
                 tone(at + 0.14 * j, n, 0.45, 0.14, "ring" if i == 0 else "mallet")

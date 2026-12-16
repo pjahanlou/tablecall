@@ -27,6 +27,7 @@ def test_calendar():
         day = (date.fromisoformat(DAY1) + timedelta(days=i)).isoformat()
         batch = plan(day, rows)
         assert len({p["format"] for p in batch}) == len({p["style"] for p in batch}) == 3
+        assert sum(p["format"] == "screen" for p in batch) == 1
         assert len({p["hook"] for p in batch}) == 3
         assert len({p["subject"] for p in batch}) == 3
         assert not {r["plan"]["subject"] for r in rows[-21:]} & {p["subject"] for p in batch}
@@ -34,6 +35,8 @@ def test_calendar():
             assert p["code"].upper() in p["caption"] and "guarantee" in p["caption"]
             rows.append(dict(day=day, code=p["code"], plan=p, state="ready"))
     assert len({r["code"] for r in rows}) == 360
+    assert {r["plan"]["format"] for r in rows} == {"field", "ticket", "screen", "counter"}
+    assert all(sum(r["plan"]["format"] == fmt for r in rows) >= 60 for fmt in ("field", "ticket", "counter"))
     assert insights(rows)["suggestion"] is None
     assert all(
         r["opt_in"] is None and all(m is None for m in r["instagram"].values()) for r in insights(rows)["reels"]
@@ -49,6 +52,22 @@ def test_assets_and_typesetting():
     for p in plan(DAY1, []):
         for i in range(6):
             assert frame(p, i * 3 + 0.5).size == (1080, 1920)
+
+
+def test_counter_art_and_sound_are_tied_to_the_questions(tmp_path):
+    import wave
+
+    from studio.narration import script
+    from studio.sound import make_score
+
+    p = dict(plan(DAY1, [])[0], format="counter")
+    assert script(p)[2:4] == (SUBJECTS[p["subject"]].first, SUBJECTS[p["subject"]].second)
+    for i in range(6):
+        assert frame(p, i * 3 + 0.01).tobytes() != frame(p, i * 3 + 1.5).tobytes()
+    wav = tmp_path / "counter.wav"
+    make_score(p, wav)
+    with wave.open(str(wav), "rb") as file:
+        assert file.getnframes() == 48000 * 18 and file.getnchannels() == 2
 
 
 def test_evidence():
@@ -80,6 +99,79 @@ def test_evidence():
     rows[0]["metrics"]["reach"] = 0
     assert insights(rows)["suggestion"] is None
     assert insights(rows)["reels"][0]["delivered_per_reached_account"] is None
+
+
+def test_observed_windows_pin_reach_and_aggregate_outcomes(store):
+    # Test-only rows. Make sure a later customer event never goes into an earlier comparison.
+    from studio.evidence import evidence
+
+    key = ready(store)["code"]
+    published = int(time.time()) - 3 * DAY
+    rt.update(store, key, state="published", media_id="12345", published=published)
+
+    class Graph:
+        reach = 112
+
+        def metrics(self, _):
+            return {"reach": self.reach, "ig_reels_avg_watch_time": 9000}
+
+    graph = Graph()
+    inserted = published + DAY
+    with store.db(True) as c:
+        for kind in ("offer", "submitted", "delivered", "complete_opened", "matched_opened", "matched_complete"):
+            c.execute("INSERT INTO events VALUES (?,?,date('now'),1)", (key, kind))
+    rt.advance(store, graph, rt.history(store)[0], inserted)
+    with store.db(True) as c:
+        c.execute("UPDATE events SET n=2 WHERE code=?", (key,))
+    graph.reach = 800
+    rt.advance(store, graph, rt.history(store)[0], published + 2 * DAY)
+    sample = evidence(store)["reels"][0]
+    assert sample["instagram"]["reach"] == 800
+    assert sample["opt_in"]["delivered"] == 2
+    assert sample["comparisons"]["day"]["reach"] == 112
+    assert sample["comparisons"]["day"]["matched_complete"] == 1
+    assert sample["samples"][0]["opt_in_at_check"]["delivered"] == 1
+    with store.db(True) as c:
+        c.execute("INSERT INTO events VALUES (?,'disputed',date('now'),1)", (key,))
+    sample = evidence(store)["reels"][0]
+    assert sample["call_log_conflict"]
+    assert sample["comparisons"]["day"]["matched_complete"] is None
+    assert sample["comparisons"]["day"]["delivered"] is None
+    assert sample["comparisons"]["day"]["reach"] == 112
+    assert sample["comparisons"]["first"] is None
+    store.cleanup(inserted + 181 * DAY)
+    assert not evidence(store)["reels"][0]["samples"]
+    assert evidence(store)["reels"][0]["opt_in"] is None
+
+
+def test_age_boundaries_and_new_posts_do_not_mask_low_visits():
+    now = int(time.time())
+    rows = []
+    for p in plan(DAY1, []):
+        rows.append(
+            dict(
+                code=p["code"],
+                day=DAY1,
+                state="published",
+                published=now - 2 * DAY,
+                synced=now - DAY,
+                plan=p,
+                metrics={"reach": 100, "ig_reels_avg_watch_time": 5400},
+                events={"visit": 0, "review": 0, "offer": 0},
+            )
+        )
+    recent = dict(rows[0], code="fresh", published=now - 900, synced=now, events={"visit": 3})
+    result = insights([*rows, recent], now)
+    assert result["diagnosis"]["action"] == "carry"
+    assert "fresh" not in result["diagnosis"]["codes"]
+    assert result["reels"][-1]["comparisons"] == {"first": None, "day": None}
+    for age in [0, 3.99, 8, 23, 32, 35, 49]:
+        r = dict(recent, published=now - int(age * 3600))
+        assert insights([r], now)["reels"][0]["comparisons"] == {"first": None, "day": None}
+    for age, key in [(4, "first"), (7.9, "first"), (24, "day"), (31.9, "day")]:
+        r = dict(recent, published=now - int(age * 3600))
+        assert insights([r], now)["reels"][0]["comparisons"][key]["age_hours"] == age
+        assert insights([r], now - 10)["reels"][0]["comparisons"][key] is None
 
 
 def ready(store):
@@ -218,13 +310,13 @@ def test_single_day_informs_retest_without_winner():
                 day=DAY1,
                 state="published",
                 published=10,
-                synced=3600,
+                synced=14420,
                 plan=p,
                 metrics={"reach": 31, "ig_reels_avg_watch_time": 2000 * (i + 1)},
                 events=None,
             )
         )
-    signal = insights(rows, 3700)
+    signal = insights(rows, 14500)
     assert signal["suggestion"] is None and signal["replicate"] == rows[2]["plan"]["style"]
     batch = plan("2026-12-17", rows)
     assert len([r for r in batch if r["evidence"]]) == 2

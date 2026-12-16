@@ -108,6 +108,8 @@ def save(store, key, sid, now, log, disputed=False):
         if p.get("sid") != sid:
             return
         if disputed:
+            if not p.get("provider_disputed"):
+                count(c, r["campaign"], "disputed")
             p["provider_disputed"] = True
             p.pop("provider_checked", None)
         elif log:

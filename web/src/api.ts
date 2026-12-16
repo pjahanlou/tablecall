@@ -49,6 +49,7 @@ export type Place = {
   available: number | null;
 };
 export type Data = { places: Place[]; allergens: string[] };
+export type Venue = Pick<Place, "name" | "street" | "area">;
 export type Question = {
   question: string;
   topic: string;
@@ -70,6 +71,7 @@ export type Review = {
 export type Receipt = Review & {
   id: string;
   place: string;
+  location?: Venue;
   status: string;
   role?: string;
   consent?: number;
@@ -93,6 +95,7 @@ export const topics: Record<string, string> = {
   accommodations: "Changes the kitchen can make",
   cross_contact: "Cross-contact on shared surfaces",
   fryer: "Shared fryers & cooking oil",
+  labels: "Package warnings & supplier labels",
 };
 export const states: Record<string, string> = {
   queued: "Call scheduled",
@@ -130,7 +133,7 @@ export const date = (time?: number) =>
     : "";
 export const tel = (str?: string) =>
   str?.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
-export const maps = (p: Place) =>
+export const maps = (p: Venue) =>
   "https://www.google.com/maps/search/?api=1&query=" +
   encodeURIComponent([p.name, p.street, "San Francisco CA"].join(", "));
 export async function api<T>(path: string, body?: unknown): Promise<T> {

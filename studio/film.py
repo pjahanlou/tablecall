@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from tablecall.store import ROOT
 
+from . import tableware
 from .kitchen import icon
 from .library import IDS, SUBJECTS
 from .sound import make_score
@@ -143,9 +144,12 @@ def backdrop(food, rev):
 
 
 def end(im, d, p, u):
-    bg, ink, shade = {"field": (RED, PAPER, LEMON), "ticket": (PAPER, RED, NAVY), "screen": (NAVY, PAPER, LEMON)}[
-        p["format"]
-    ]
+    bg, ink, shade = {
+        "field": (RED, PAPER, LEMON),
+        "ticket": (PAPER, RED, NAVY),
+        "screen": (NAVY, PAPER, LEMON),
+        "counter": (tableware.CLOTH, tableware.PAPER, tableware.BUTTER),
+    }[p["format"]]
     d.rectangle((0, 0, W, H), fill=bg)
     brand(im, ink)
     heading = {
@@ -342,6 +346,46 @@ def screen(im, d, s, p, n, u):
     return PAPER
 
 
+def counter(im, d, s, p, n, u):
+    """Two questions at a place setting. Move from the whole plate to a detail and the tools."""
+    cream, accent, ink = tableware.PAPER, tableware.BUTTER, tableware.INK
+    lower = n in (0, 3)
+    y = 1190 if lower else 594
+    photo = art(s.image, 497, 497) if n < 2 else None
+    tableware.setting(im, d, y, u, photo)
+    if n == 0:
+        tag(im, "ALLERGY   /   " + s.avoid.upper(), 510, 302, ink, accent, 39)
+        block(im, p["hook"], 510, 608, 832, 415, 118, cream, "serif", u + 0.32, accent)
+    elif n == 1:
+        tableware.lens(d, y, u)
+        tag(im, s.food, 510, 1002, ink, accent, 52)
+        block(im, s.reveal, 510, 1282, 820, 388, 93, cream, "bold", u + 0.18)
+    elif n in (2, 3):
+        center(im, icon(IDS[p["subject"]], n - 2, 458, int(u * 13)), 510, y + 24 * (1 - ease(u / 0.29)))
+        tag(im, "ASK   /   0" + str(n - 1), 510, 298 if lower else 994, ink, tableware.CORAL, 41)
+        block(
+            im,
+            s.first if n == 2 else s.second,
+            510,
+            605 if lower else 1283,
+            832,
+            419,
+            99,
+            cream,
+            "bold",
+            u + 0.14,
+            accent,
+        )
+    else:
+        label(im, "ONE MORE", 510, 478, 43, ink, "mono")
+        label(im, "thing.", 510, 605, 142, RED, "italic")
+        mark(d, 387, 705, 242, u, tableware.CORAL)
+        block(
+            im, "Confirm with staff\nwhen you order.", 510, 1201, 833, 457, 105, cream, "serif", u + 0.17, accent
+        )
+    return cream
+
+
 def frame(p, t):
     n = int(t // 3)
     u = t - n * 3
@@ -350,7 +394,7 @@ def frame(p, t):
     if n == 5:
         ink = end(im, d, p, u)
     else:
-        ink = {"field": field, "ticket": ticket, "screen": screen}[p["format"]](
+        ink = {"field": field, "ticket": ticket, "screen": screen, "counter": counter}[p["format"]](
             im, d, SUBJECTS[p["subject"]], p, n, u
         )
     progress(d, t, ink)
@@ -415,6 +459,7 @@ def render(p, path):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Avoid retaining the previous Reel's full-size photography on small hosts.
     ticket_bg.cache_clear()
+    tableware.clear()
     backdrop.cache_clear()
     art.cache_clear()
     lettering.cache_clear()
@@ -447,6 +492,7 @@ def render(p, path):
             container.mux(stream.encode(None))
         del stream, picture, container
         ticket_bg.cache_clear()
+        tableware.clear()
         backdrop.cache_clear()
         art.cache_clear()
         icon.cache_clear()

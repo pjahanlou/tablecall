@@ -86,7 +86,11 @@ def readiness(store, *, remote=False, now=None):
     now = now or int(time.time())
     date = datetime.fromtimestamp(now, SF).date().isoformat()
     with store.db() as c:
-        partners = c.execute("SELECT * FROM restaurants WHERE optout=0 AND expires>?", (now,)).fetchall()
+        partners = [
+            r
+            for r in c.execute("SELECT * FROM restaurants WHERE optout=0 AND expires>?", (now,))
+            if calls.registered(store, r)
+        ]
         opportunities = sum(1 for p in partners if window(p, now) and not calls.busy(c, p["place"], now))
         room = calls.capacity(c)
         pulse = c.execute("SELECT value FROM runtime WHERE key='pulse'").fetchone()

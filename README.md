@@ -20,13 +20,18 @@ The public guide supports Add to Home Screen on compatible browsers. Open **How 
 
 ## Directory provenance
 
-There are 25 listings each for Mission, North Beach, Inner Sunset and Marina. The directory cross-references name, street address, neighborhood, permit and date in [San Francisco DPH food inspections](https://data.sf.gov/d/tvy3-wexg) using a [September 22, 2026 extract](https://github.com/dbrown540/nb-food/blob/8f5408a35b30a6847399ec25e54e36f30dc68ed8/data/inspections/current/inspections_2024_present.meta.json). Cuisine and display names are editorial. Food imagery is AI-generated illustration. It does not depict the listed restaurants’ dishes.
+There are 25 listings each for the Mission District, North Beach, Inner Sunset and Marina. These areas follow SF's analysis neighborhoods. Names, street addresses, permits and dates were checked against two [December 15, 2026 tables](https://github.com/royho1/sf-restaurant-safety-map/tree/84472df219dd0744ed921e9e4f17a58d43aa47ee/data/processed) derived from [SF DPH food inspection records](https://data.sf.gov/d/tvy3-wexg). The [data preparation](https://github.com/royho1/sf-restaurant-safety-map/blob/84472df219dd0744ed921e9e4f17a58d43aa47ee/scripts/clean_data.py#L168-L254) uses the permit number as the business ID. The selected restaurants have 82 last recorded inspections in 2026 and 18 in 2025. Display names and cuisines are editorial. The food images are AI-generated illustrations.
 
-This source establishes a historical listing only. It cannot establish current business status, menu, willingness to take calls or allergy practices. No inspection rating is used or presented. Reproduce the historical matching check with
+These records can establish only a historical listing. They cannot establish current business status, menu, willingness to take calls or allergy practices. The guide shows no inspection ratings. The app only offers a call after a separate verified enrollment. Use the following commands to reproduce the checks on the exact tables.
 
 ```sh
-gh api -H 'Accept: application/vnd.github.raw+json' 'repos/dbrown540/nb-food/contents/data/inspections/current/inspections_2024_present.csv?ref=8f5408a35b30a6847399ec25e54e36f30dc68ed8' > /tmp/tablecall-dph.csv
-.venv/bin/python -m ops.match_directory /tmp/tablecall-dph.csv
+ref=84472df219dd0744ed921e9e4f17a58d43aa47ee
+for name in restaurants inspections; do
+  gh api -H 'Accept: application/vnd.github.raw+json' \
+    "repos/royho1/sf-restaurant-safety-map/contents/data/processed/$name.csv?ref=$ref" \
+    > "/tmp/tablecall-$name.csv"
+done
+.venv/bin/python -m ops.match_directory /tmp/tablecall-restaurants.csv /tmp/tablecall-inspections.csv
 ```
 
 DM Sans and Fraunces are distributed under the SIL Open Font License. See web/public/licenses for notices.

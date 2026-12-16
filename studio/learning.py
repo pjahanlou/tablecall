@@ -24,6 +24,44 @@ def ratio(a, b):
     return round(a / b, 4) if isinstance(a, (int, float)) and isinstance(b, (int, float)) and b > 0 else None
 
 
+def checkpoints(row, now):
+    """Pin comparisons to the first usable sample in each age band. Never substitute later counts."""
+    result = {"first": None, "day": None}
+    start = row.get("published")
+    if not start or row.get("state") != "published":
+        return result
+    samples = row.get("windows")
+    if samples is None:
+        samples = [{"at": row.get("synced"), "metrics": row.get("metrics"), "events": row.get("events")}]
+    for sample in samples:
+        at = sample.get("at")
+        if not at or at > now:
+            continue
+        age = (at - start) / 3600
+        name = "day" if 24 <= age < 32 else "first" if 4 <= age < 8 else None
+        if not name or result[name] is not None:
+            continue
+        meta = sample.get("metrics") or {}
+        watch = ratio(meta.get("ig_reels_avg_watch_time"), row["plan"]["seconds"] * 1000)
+        reach = meta.get("reach")
+        if watch is None or (reach or 0) < (100 if name == "day" else 30):
+            continue
+        totals = {} if row.get("log_conflict") else sample.get("events") or {}
+        matched = (
+            totals.get("matched_complete") if totals.get("matched_opened") == totals.get("delivered") else None
+        )
+        result[name] = {
+            "observed_at": at,
+            "age_hours": round(age, 2),
+            "reach": reach,
+            "avg_watch_over_length": watch,
+            "delivered": totals.get("delivered"),
+            "complete_opened": totals.get("complete_opened"),
+            "matched_complete": matched,
+        }
+    return result
+
+
 def summarize(row, now):
     meta = row.get("metrics") or {}
     plan = row["plan"]
@@ -36,6 +74,7 @@ def summarize(row, now):
         else None
     )
     watch = ratio(meta.get("ig_reels_avg_watch_time"), plan["seconds"] * 1000)
+    windows = checkpoints(row, now)
     return {
         "code": row["code"],
         "day": row["day"],
@@ -61,14 +100,9 @@ def summarize(row, now):
         "offers_per_preview": ratio(events.get("offer"), events.get("review")) if events else None,
         "saves_per_reach": ratio(meta.get("saved"), meta.get("reach")),
         "shares_per_reach": ratio(meta.get("shares"), meta.get("reach")),
-        "mature": bool(
-            launched
-            and row.get("synced")
-            and row["synced"] - launched >= 86400
-            and now >= row["synced"]
-            and (meta.get("reach") or 0) >= 100
-            and watch is not None
-        ),
+        "call_log_conflict": bool(row.get("log_conflict")) if launched else None,
+        "comparisons": windows,
+        "mature": windows["day"] is not None,
     }
 
 
@@ -143,13 +177,15 @@ def diagnose(summaries, now):
             "Test a closing line that demonstrates how to use the list at dinner. People might also read their questions directly.",
             "card",
         )
-    if len(observed) >= 3 and all(r["mature"] for r in observed) and visits is not None and visits <= 2:
-        reached = sum(r["instagram"]["reach"] for r in observed)
+    mature = [r for r in observed if r["mature"] and r["opt_in"].get("visit") is not None]
+    visits = sum(r["opt_in"]["visit"] for r in mature)
+    if len(mature) >= 3 and visits <= 2:
+        reached = sum(r["comparisons"]["day"]["reach"] for r in mature)
         return finding(
-            f"{visits} optional visits from {len(observed)} clips with {reached} combined reach. Audiences may overlap.",
+            f"{visits} optional visits to date for {len(mature)} clips with {reached} combined first-day reach. Audiences may overlap.",
             "Test a more concrete use case and check the profile link. People may also skip the code.",
             "carry",
-        )
+        ) | {"codes": [r["code"] for r in mature]}
     return finding(
         "There is no clear point of drop-off in the available counts.",
         "Keep measuring the full path. These counts may include repeat actions and requests still in progress.",
@@ -168,12 +204,17 @@ def insights(rows, now=None):
     for style, group in groups.items():
         if len(group) < 2 or len({r["format"] for r in group}) < 2:
             continue
-        earned = [r["delivered_per_reached_account"] for r in group]
-        complete = [r["complete_opened_per_reached_account"] for r in group]
-        matched = [r["matched_complete_per_reached_account"] for r in group]
+        samples = [r["comparisons"]["day"] for r in group]
+
+        def rates(event):
+            return [ratio(v[event], v["reach"]) for v in samples]
+
+        earned = rates("delivered")
+        complete = rates("complete_opened")
+        matched = rates("matched_complete")
         eligible[style] = {
             "reels": len(group),
-            "median_watch_ratio": round(median(r["avg_watch_over_length"] for r in group), 3),
+            "median_watch_ratio": round(median(r["avg_watch_over_length"] for r in samples), 3),
             "median_delivered_per_reach": median(earned) if all(x is not None for x in earned) else None,
             "median_complete_opened_per_reach": median(complete) if all(x is not None for x in complete) else None,
             "median_matched_complete_per_reach": median(matched) if None not in matched else None,
@@ -187,38 +228,32 @@ def insights(rows, now=None):
         "replicate": None,
         "comparator": None,
         "evidence": [],
-        "reason": "No comparable evidence yet. Vary openings and subjects. Require two hooks with two Reels each across formats, 100+ reached per Reel and a 24h follow-up.",
-        "limits": "These comparisons cannot establish cause. Average watch includes replays. Optional codes can be shared or skipped. Counts describe events and can include repeat users. Missing means unavailable.",
+        "reason": "No comparable evidence yet. Vary openings and subjects. Require two hooks with two Reels each across formats, 100+ reached per Reel and a check 24–32 hours after each post.",
+        "limits": "Hooks use the first qualifying observation at 4–8 or 24–32 hours. Latest totals can differ. These comparisons cannot establish cause. Average watch includes replays. Optional codes can be shared or skipped. Counts describe events and can include repeat users. Missing means unavailable.",
     }
     # Small first-day differences can direct replication, never a declaration of a winner.
-    early = [
-        r
-        for r in summaries
-        if r["last_synced"]
-        and r["avg_watch_over_length"] is not None
-        and (r["instagram"]["reach"] or 0) >= 30
-        and r["state"] == "published"
-    ]
-    if len(eligible) < 2 and len({v["style"] for v in early}) >= 3:
-        cohort = sorted(early, key=lambda s: s["day"], reverse=True)[:6]
-        best = max(cohort, key=lambda v: v["avg_watch_over_length"])
-        contrast = [v for v in cohort if v["style"] != best["style"]]
-        if contrast:
-            low = min(contrast, key=lambda v: v["avg_watch_over_length"])
-            if best["avg_watch_over_length"] - low["avg_watch_over_length"] >= 0.05:
-                result.update(
-                    replicate=best["style"],
-                    comparator=low["style"],
-                    evidence=[best["code"], low["code"]],
-                    reason=f"Small sample. Test {best['style']} and {low['style']} in different formats. Average watch relative to length was {best['avg_watch_over_length']:.0%} vs {low['avg_watch_over_length']:.0%}. No winner yet.",
-                )
+    early = [r for r in summaries if r["comparisons"]["first"]]
+    cohort = sorted(early, key=lambda s: s["published"], reverse=True)[:6]
+    first = defaultdict(list)
+    for post in cohort:
+        first[post["style"]].append(post["comparisons"]["first"]["avg_watch_over_length"])
+    if len(eligible) < 2 and len(first) >= 3:
+        scores = {style: median(values) for style, values in first.items()}
+        best, low = max(scores, key=scores.get), min(scores, key=scores.get)
+        if round(scores[best] - scores[low], 5) >= 0.05:
+            result.update(
+                replicate=best,
+                comparator=low,
+                evidence=[r["code"] for r in cohort if r["style"] in (best, low)],
+                reason=f"Small sample at 4–8 hours. Test {best} and {low} in different formats. Median watch relative to length was {scores[best]:.0%} vs {scores[low]:.0%}. No winner yet.",
+            )
     if len(eligible) >= 2:
         metric = "median_watch_ratio"
         for event in ("matched_complete", "complete_opened", "delivered"):
             candidate = "median_" + event + "_per_reach"
             measures = [v[candidate] for v in eligible.values()]
             events = sum(
-                ((r["opt_in"] or {}).get(event) or 0) for r in summaries if r["mature"] and r["style"] in eligible
+                (r["comparisons"]["day"][event] or 0) for r in summaries if r["mature"] and r["style"] in eligible
             )
             if None not in measures and max(measures) > 0 and events >= 6:
                 metric = candidate
@@ -226,7 +261,7 @@ def insights(rows, now=None):
         best = max(eligible, key=lambda s: eligible[s][metric])
         worst = min(eligible, key=lambda s: eligible[s][metric])
         gap = eligible[best][metric] - eligible[worst][metric]
-        if gap >= (0.05 if metric == "median_watch_ratio" else 0.001):
+        if round(gap, 6) >= (0.05 if metric == "median_watch_ratio" else 0.001):
             label = {
                 "median_watch_ratio": "median watch time divided by clip length",
                 "median_matched_complete_per_reach": "median opened complete replies with a matching phone record per reached account",
@@ -237,7 +272,7 @@ def insights(rows, now=None):
                 suggestion=best,
                 comparator=worst,
                 evidence=eligible[best]["codes"] + eligible[worst]["codes"],
-                reason=f"Retest {best} against {worst}. The {label} was {eligible[best][metric]:.2%} vs {eligible[worst][metric]:.2%}. Rotate formats and times to see if the gap holds.",
+                reason=f"Retest {best} against {worst}. At 24–32 hours the {label} was {eligible[best][metric]:.2%} vs {eligible[worst][metric]:.2%}. Rotate formats and times to see if the gap holds.",
             )
         else:
             result["reason"] = "Observed differences too small for a preference. Continue rotating hooks."

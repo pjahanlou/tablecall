@@ -131,6 +131,12 @@ function App() {
     try {
       const current = await api<Data>("bootstrap");
       setData(current);
+      setSaved((previous) => {
+        const remaining = previous.filter((id) =>
+          current.places.some((p) => p.id === id),
+        );
+        return remaining.length === previous.length ? previous : remaining;
+      });
       if (!current.places.some((p) => p.available)) setOnlyAvailable(false);
       if (!guide) await refresh();
     } catch (e) {
@@ -249,7 +255,8 @@ function App() {
   }
   const receipt =
     panel?.name === "result" ? receipts.find((r) => r.id === panel.id) : null;
-  const resultPlace = all.find((p) => p.id === receipt?.place);
+  const resultPlace =
+    receipt?.location || all.find((p) => p.id === receipt?.place);
   return (
     <>
       <header className="wrap">
@@ -481,7 +488,7 @@ function App() {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  September 2026 SF public data snapshot
+                  December 2026 SF public data snapshot
                 </a>
                 . Food photos illustrate cuisines, not restaurant dishes. Check
                 locations before visiting. A staff reply can’t guarantee safety.
@@ -604,7 +611,10 @@ function App() {
                 >
                   <div>
                     <small>{when(r.created)}</small>
-                    <h3>{all.find((p) => p.id === r.place)?.name}</h3>
+                    <h3>
+                      {r.location?.name ||
+                        all.find((p) => p.id === r.place)?.name}
+                    </h3>
                     <span>
                       {unseen(r) ? "New · " : ""}
                       {states[r.status]}

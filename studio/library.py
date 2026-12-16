@@ -63,7 +63,7 @@ SUBJECTS = [
         "croissant",
         "Almonds",
         "Plain croissant. Shared tray?",
-        "The pastry case has a backstory.",
+        "Check the recipe and the serving tongs.",
         "Is there almond flour in the pastry?",
         "Are the same tongs used for almond pastries?",
     ),
@@ -161,7 +161,7 @@ SUBJECTS = [
         "Steak",
         "steak",
         "Milk",
-        "Steak and a milk allergy?",
+        "What hit the pan after the steak?",
         "Ask about the last step in the pan.",
         "Is the steak basted with butter?",
         "Can you cook it in a clean pan without dairy?",
@@ -170,7 +170,7 @@ SUBJECTS = [
         "Sandwiches",
         "sub",
         "Eggs",
-        "No mayo. Done?",
+        "Egg allergy? Look past the mayo.",
         "There’s still the bread and the spreader.",
         "Is there egg in the bread?",
         "Can you use a clean knife and board?",
@@ -266,7 +266,7 @@ SUBJECTS = [
         "Do you share tools with nut desserts?",
     ),
 ]
-FORMATS = ("field", "ticket", "screen")
+FORMATS = ("field", "ticket", "screen", "counter")
 HOOKS = ("curiosity", "pressure", "checklist", "specific")
 IDS = (
     "oil",
@@ -387,8 +387,14 @@ def plan(day, history):
     rng = random.Random("tablecall:" + day)
     prior = [r for r in history if r["day"] < day]
     recent = {r["plan"]["subject"] for r in sorted(prior, key=lambda a: a["day"], reverse=True)[:21]}
-    formats = list(FORMATS)
+    formats = list(FORMATS[:3])
     if prior:
+        # Keep one product demo. Rotate the other two positions across visual treatments.
+        latest = sorted(prior, key=lambda r: r["day"], reverse=True)[:21]
+        usage = Counter(r["plan"]["format"] for r in latest)
+        storytelling = [fmt for fmt in FORMATS if fmt != "screen"]
+        rng.shuffle(storytelling)
+        formats = sorted(storytelling, key=lambda fmt: usage[fmt])[:2] + ["screen"]
         rng.shuffle(formats)
     options = [i for i in range(len(SUBJECTS)) if i not in recent]
     rng.shuffle(options)

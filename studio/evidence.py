@@ -7,7 +7,7 @@ import time
 from collections import defaultdict
 
 from .learning import METRICS, insights
-from .runtime import history
+from .runtime import EVENTS, history
 
 
 def evidence(store):
@@ -22,11 +22,13 @@ def evidence(store):
             if r["code"] not in campaign:
                 continue
             raw = json.loads(r["metrics"])
+            counts = raw.get("_counts")
             observations[r["code"]].append(
                 {
                     "observed_at": r["observed"],
                     "hours_since_publication": round((r["observed"] - campaign[r["code"]]["published"]) / 3600, 2),
                     "values": {k: raw.get(k) for k in METRICS},
+                    "opt_in_at_check": {k: counts.get(k) for k in EVENTS} if isinstance(counts, dict) else None,
                 }
             )
         for r in c.execute("SELECT code,kind,day,n FROM events ORDER BY day"):
@@ -45,6 +47,6 @@ def evidence(store):
         }
     result["exported_at"] = now
     result["units"] = (
-        "Unix seconds for timestamps. Platform watch times are milliseconds. Counts are events. Daily events list only counters that exist. Use opt_in for measured zeros and nulls."
+        "Unix seconds for timestamps. Platform watch times are milliseconds. Counts are events. Daily events list only counters that exist. Use opt_in for current totals and opt_in_at_check for aggregate counts as observed. Later call disputes exclude a clip’s conversion data from opening comparisons."
     )
     return result

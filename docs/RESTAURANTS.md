@@ -32,9 +32,15 @@ python -m tablecall.ops audit
 
 The slot becomes visible only when it is within 24 hours and the call service has budget. The diner still has to review and approve the exact questions. The worker checks the granted window again before placing a call. A single attempt exhausts that slot. No answer means no redial. Invitations expire at the end of the accepted window or the end of the last offered window if unanswered. The encrypted invitation is deleted seven days after expiry. The business permission reference and opt-out data are kept separately.
 
+Permission covers the named business, permit, address, neighborhood, phone number and evidence source. Check the official name and the directory display name when refreshing a listing. Changing one of these identity fields suspends calling until a fresh verification. Recheck legacy approvals without a complete identity record. A new inspection date alone leaves consent intact. Old receipts keep the location shown when the diner submitted the request.
+
+The diner may choose up to four topics, including current package warnings and supplier labels. Ask the intended respondent to have those sources to hand if available. The assistant can repeat the approved allergy or dish, explain cross-contact and identify itself. It will not give out personal details, guess the severity of a reaction or suggest what a diner can eat. After a clarification during confirmation, the assistant reads back the full answer again. Unresolved questions stay open.
+
 ## Decline, withdrawal and support
 
 A representative can decline or withdraw from the private link. This removes availability and cancels queued calls. A call already dialing may still ring. The staff member can hang up, or press 9 to stop future calls. An operator can use `python -m tablecall.ops stop "$PLACE_ID"` and check Twilio for an attempt already in progress. Do not re-contact opted-out locations. If a wrong destination or another incident is reported, turn calling off, suspend that partner and reconcile the event privately.
+
+Withdrawal discards the unfinished conversation in the local store, including any earlier readbacks from the same active call. It cannot recall wording that was already delivered, or remove provider records. For deletion requests, check both the service and the provider.
 
 Any handoff to another staff member needs their own consent. On a detected handoff before the first answer, the assistant pauses, repeats its disclosure and waits for a fresh keypad opt-in. On a later handoff it ends the interaction to avoid mixing two people’s replies. Undetected transfers are a residual risk. Ask the intended respondent to take the call directly.
 

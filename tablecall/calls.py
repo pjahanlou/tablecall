@@ -9,11 +9,38 @@ import time
 from urllib.parse import parse_qsl
 
 import httpx
+from cryptography.fernet import InvalidToken
 from twilio.request_validator import RequestValidator
 from twilio.twiml.voice_response import VoiceResponse
 
-from .questions import window
+from .questions import say_list, window
 from .store import ACTIVE, PLACES, count
+
+
+def location(place):
+    p = PLACES.get(place)
+    return {k: p[k] for k in ("record", "dba", "name", "street", "area")} if p else None
+
+
+def permission_for(store, place, number, source, reference):
+    return store.pack(dict(location=location(place), number=number, source=source, evidence=reference))
+
+
+def registered(store, r):
+    """Permission must identify this business even if its old slug or permit is reused."""
+    if not r or r["optout"] or not location(r["place"]):
+        return False
+    try:
+        saved = store.unpack({"payload": r["permission"]})
+    except (InvalidToken, TypeError, ValueError):
+        return False
+    return (
+        isinstance(saved, dict)
+        and saved.get("location") == location(r["place"])
+        and saved.get("number") == r["number"]
+        and saved.get("source") == r["source"]
+        and bool(saved.get("evidence"))
+    )
 
 
 def origin():
@@ -71,6 +98,24 @@ def record(store, c, row, p, status, now):
             count(c, row["campaign"], "response")
 
 
+def discard_answers(payload):
+    payload.pop("role", None)
+    payload.pop("consent", None)
+    payload["questions"] = [{k: q[k] for k in ("question", "topic")} for q in payload["questions"]]
+
+
+def withdraw_active(store, c, place, now):
+    """Immediately withhold any unshared conversation, even if no further callback arrives."""
+    c.execute("UPDATE requests SET status='cancelled',changed=? WHERE place=? AND status='queued'", (now, place))
+    rows = c.execute(
+        "SELECT * FROM requests WHERE place=? AND status IN ('dialing','ringing','talking')", (place,)
+    ).fetchall()
+    for row in rows:
+        payload = store.unpack(row)
+        discard_answers(payload)
+        record(store, c, row, payload, "declined", now)
+
+
 def reserve(store, now):
     with store.db(True) as c:
         row = c.execute(
@@ -82,7 +127,8 @@ def reserve(store, now):
         p = store.unpack(row)
         if (
             not capacity(c, dispatch=True)
-            or not r
+            or not registered(store, r)
+            or p.get("location") != location(row["place"])
             or window(r, now) != now
             or p["number"] != r["number"]
             or p["verified"] != r["verified"]
@@ -315,6 +361,41 @@ def wants_repeat(text):
     )
 
 
+def context_request(text, payload):
+    """Use only what the diner approved. A staff question is never a kitchen answer."""
+    s = " ".join(re.sub(r"[^a-z' ]", " ", text.casefold().replace("’", "'")).split())
+    s = s.replace("what's ", "what is ").replace("what're ", "what are ")
+    if re.search(
+        r"\b(how (?:serious|bad|severe|sensitive|allergic)|(?:is (?:this|it|that)|are they) (?:a )?(?:severe|life threatening|really allergic)|is (?:it|this) (?:just )?a preference|can they (?:eat|have|tolerate)|do they (?:carry|have) (?:an? )?epi)\b",
+        s,
+    ):
+        return (
+            "I can’t speak to severity or what they can eat. I’m only asking about the food and how it’s prepared."
+        )
+    if re.search(
+        r"\b(who (?:is|are) (?:this|you|they|the diner)|who's (?:this|calling)|are you (?:an? )?(?:robot|person|human|bot|ai)|what is table ?call|why are you calling)\b",
+        s,
+    ):
+        return "I’m Tablecall’s automated assistant. A diner asked me to check with your kitchen before ordering."
+    if re.search(
+        r"\b((?:whose|what|which) (?:is |s )?(?:the |their |your |the guest s )?(?:order|name|reservation|booking|party)|who is (?:it|this) for|when (?:are|will) they|who (?:placed|made)|what time (?:do|are|is)|(?:have|get) (?:a |the |their )?(?:name|phone number))\b",
+        s,
+    ):
+        return "This isn’t an order or reservation. I don’t have personal details to share."
+    if re.search(
+        r"\b(?:what|which) (?:is |s |are |was |were )?(?:that |the |their |food |the food )?(?:allerg\w*|ingredient|nut|nuts|dish|item|food|plate|menu item)|\bwhat (?:are|were) they allergic to\b|\bwhat did you say (?:it|they)\b",
+        s,
+    ):
+        allergens = say_list([a.lower() for a in payload["allergens"]])
+        item = payload["dish"] or "the whole kitchen"
+        return f"The question is about {allergens}. They’re asking about {item}."
+    if re.search(r"\bwhat (?:is|does|do you mean by|s) (?:a |the )?cross ?contact\b", s):
+        return (
+            "By cross-contact, I mean small amounts of an ingredient getting into other food during preparation."
+        )
+    return None
+
+
 def agreed(text, confidence):
     """Allow natural short replies, never a leading yes that has exceptions after it."""
     words = " ".join(re.sub(r"[.,!?]", " ", text.casefold().replace("’", "'")).split())
@@ -332,7 +413,7 @@ def clarification(question, allergens):
     t = question["text"].casefold()
     if uncertain(t):
         return "The wording may be uncertain or too brief. Ask staff to clarify."
-    if question["topic"] == "ingredients":
+    if question["topic"] in ("ingredients", "labels"):
         # For a multi-allergy question, a reply about one ingredient cannot close the others.
         words = [a.casefold() for a in allergens]
 
@@ -341,6 +422,11 @@ def clarification(question, allergens):
 
         if not all(mentioned(word) for word in words):
             return "This reply may not address every allergy. Check each ingredient with staff."
+        if question["topic"] == "labels" and not re.search(
+            r"\b(labels?|packag\w*|supplier\w*|manufacturer\w*|warnings?|traces?|boxes|box|bag|bottle|list\w*)\b",
+            t,
+        ):
+            return "It’s unclear which package or supplier information was checked. Ask about current labels."
     elif question["topic"] == "accommodations" and not re.search(
         r"\b(without|omit\w*|leave|alternative\w*|swap\w*|instead|substitut\w*|prepare\w*|replace\w*|remove\w*|separate\w*|option\w*|offer\w*|hold the|skip|on the side|fresh|change|different|dedicated|clean\w*|wash\w*)\b",
         t,
@@ -401,11 +487,22 @@ def handle(store, key, event, form, now=None):
         def stop(block=False):
             if block:
                 c.execute("UPDATE restaurants SET optout=1 WHERE place=?", (row["place"],))
-            p.pop("role", None)
-            p.pop("consent", None)
-            p["questions"] = [{k: a[k] for k in ("question", "topic")} for a in p["questions"]]
+                for digest in (store.digest("place", row["place"]), store.digest("phone", p["number"])):
+                    c.execute("INSERT OR IGNORE INTO suppressed VALUES(?)", (digest,))
+            discard_answers(p)
             return save("declined", bye("Of course. Thanks for your time. Goodbye."))
 
+        partner = c.execute("SELECT * FROM restaurants WHERE place=?", (row["place"],)).fetchone()
+        if (
+            not registered(store, partner)
+            or p.get("location") != location(row["place"])
+            or partner["number"] != p["number"]
+            or partner["verified"] != p["verified"]
+            or partner["expires"] <= now
+        ):
+            # A withdrawal can arrive after dial dispatch. Stop gathering and withhold all wording.
+            discard_answers(p)
+            return save("declined", bye())
         if event == "status":
             state = form.get("CallStatus")
             if state not in ("no-answer", "busy", "completed", "failed", "canceled"):
@@ -454,7 +551,7 @@ def handle(store, key, event, form, now=None):
             return bye()
 
         if re.search(
-            r"\b(hold on|please hold|just (?:a |one )?(?:sec|second|moment)|one (second|moment)|let me (get|grab|transfer|pass)|i.ll (get|transfer|pass)|switching you|transfer you|here.s (?:our |the )?(?:manager|chef|owner)|hand you (to|over)|put you (on hold|through))\b",
+            r"\b(hold on|please hold|(?:can|could|would) you (?:please )?(?:hold|wait)|give me (?:a |one )?(?:sec|second|moment|minute)|just (?:a |one )?(?:sec|second|moment)|one (second|moment)|let me (get|grab|transfer|pass|check|take a look|look that up)|i.ll (get|transfer|pass)|switching you|transfer you|here.s (?:our |the )?(?:manager|chef|owner)|hand you (to|over)|put you (on hold|through))\b",
             s,
             re.I,
         ):
@@ -467,6 +564,24 @@ def handle(store, key, event, form, now=None):
             p.pop("consent", None)
             p["questions"] = [{k: a[k] for k in ("question", "topic")} for a in p["questions"]]
             return permission(8)
+
+        help_text = context_request(s, p)
+        if help_text:
+            if now - p["started"] > 220 or p.get("clarifications", 0) >= 2:
+                return save(
+                    "inconclusive", bye("Let’s leave that open for the diner to check. Thank you for your time.")
+                )
+            p["clarifications"] = p.get("clarifications", 0) + 1
+            if step == "role":
+                return prompt("role", help_text + " What’s your role there? No names needed.")
+            current = p["questions"][p["index"]]
+            if step == "confirm":
+                # Repeat the complete readback after any interruption before accepting a yes.
+                return prompt(
+                    "confirm",
+                    help_text + " I heard, " + current["text"] + "|Did I hear you right? Please say yes or no.",
+                )
+            return prompt("answer", help_text + " " + current["question"])
 
         def next_question():
             if p["index"] >= len(p["questions"]):

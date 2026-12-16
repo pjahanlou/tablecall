@@ -148,3 +148,20 @@ def test_partner_page_mobile(store, pilot):
         page.get_by_text("Permission withdrawn.").wait_for()
         assert not ops.audit(store)["attempts"]
         browser.close()
+
+
+def test_contact_stays_bound_to_original_listing(store, pilot, monkeypatch):
+    token = pilot["link"].split("#")[1]
+    c = client(store)
+    req = dict(token=token, action="accept", agree=True, slot=FIRST)
+    original = PLACES[PLACE]
+    monkeypatch.setitem(PLACES, PLACE, {**original, "record": "changed"})
+    assert c.post("/api/partner", json=req).status_code == 409
+    monkeypatch.setitem(PLACES, PLACE, original)
+    assert c.post("/api/partner", json=req).is_success
+    monkeypatch.delitem(PLACES, PLACE)
+    with pytest.raises(ValueError):
+        partners.activate(store, pilot["id"], REF)
+    read = c.post("/api/partner", json=dict(token=token, action="read")).json()
+    assert read["name"] == original["name"]
+    assert c.post("/api/partner", json=dict(token=token, action="withdraw")).json()["state"] == "withdrawn"

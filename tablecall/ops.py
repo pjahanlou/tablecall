@@ -42,16 +42,15 @@ def pause(store, place):
         ).rowcount
         if not c.execute("UPDATE restaurants SET optout=1 WHERE place=?", (place,)).rowcount and not invited:
             raise ValueError("Unknown partner")
-        c.execute(
-            "UPDATE requests SET status='cancelled',changed=? WHERE place=? AND status='queued'", (now, place)
-        )
+        calls.withdraw_active(store, c, place, now)
 
 
 def audit(store):
     with store.db() as c:
-        registered = c.execute(
-            "SELECT count(*) FROM restaurants WHERE optout=0 AND expires>?", (time.time(),)
-        ).fetchone()[0]
+        registered = sum(
+            calls.registered(store, r)
+            for r in c.execute("SELECT * FROM restaurants WHERE optout=0 AND expires>?", (time.time(),))
+        )
         totals = c.execute(
             """SELECT currency,sum(CAST(cost AS REAL)) cost,count(*) n,count(cost) priced
             FROM attempts GROUP BY currency"""

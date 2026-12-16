@@ -22,6 +22,7 @@ import {
   Receipt,
   Review,
   Place,
+  Venue,
   when,
   date,
   maps,
@@ -36,7 +37,7 @@ import {
 } from "./api";
 const toggle = (arr: string[], name: string) =>
   arr.includes(name) ? arr.filter((n) => n !== name) : [...arr, name];
-function Address({ p }: { p: Place }) {
+function Address({ p }: { p: Venue }) {
   return (
     <a className="address" target="_blank" rel="noreferrer" href={maps(p)}>
       <MapPin size={15} />
@@ -116,7 +117,7 @@ function CopyQuestions({
   code,
 }: {
   r: Review;
-  p: Place;
+  p: Venue;
   onCard: () => void;
   code?: string;
 }) {
@@ -261,7 +262,7 @@ export function Ask({
     : !fields.length
       ? "Select at least one topic."
       : !kitchen && dish.trim().length < 2
-        ? "Enter a dish or choose the whole kitchen."
+        ? "Enter a dish or ingredient, or choose the whole kitchen."
         : "";
   const submit = async () => {
     if (invalid) {
@@ -414,7 +415,7 @@ export function Ask({
           <fieldset>
             <legend>Where should we start?</legend>
             <div className="switch">
-              {["Whole kitchen", "Specific dish"].map((s, i) => (
+              {["Whole kitchen", "Dish or ingredient"].map((s, i) => (
                 <button
                   key={s}
                   type="button"
@@ -428,7 +429,7 @@ export function Ask({
             {!kitchen && (
               <>
                 <label className="block" htmlFor="dish">
-                  Dish or component
+                  Dish, sauce or ingredient
                 </label>
                 <input
                   className="input"
@@ -476,11 +477,17 @@ export function Ask({
                 <input
                   type="checkbox"
                   checked={fields.includes(k)}
+                  disabled={fields.length >= 4 && !fields.includes(k)}
                   onChange={() => setFields(toggle(fields, k))}
                 />
                 {label}
               </label>
             ))}
+            <span className="fine" aria-live="polite">
+              {fields.length === 4
+                ? "Four topics selected. Uncheck one to swap it."
+                : "Choose up to four topics."}
+            </span>
           </fieldset>
           <label className="check again">
             <input
@@ -627,7 +634,7 @@ export function Result({
   offline,
 }: {
   r: Receipt;
-  p: Place;
+  p: Venue;
   onBack: () => void;
   refresh: () => Promise<Receipt[] | undefined>;
   offline: boolean;
