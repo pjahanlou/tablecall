@@ -24,9 +24,12 @@ import {
   api,
   guide,
   base,
+  picture,
+  logo,
   Data,
   Place,
   Receipt,
+  Shortlist,
   active,
   when,
   states,
@@ -56,7 +59,7 @@ const read = <T,>(name: string, fallback: T): T => {
 function Brand() {
   return (
     <a className="brand" href={base} aria-label="Tablecall home">
-      <img src={base + "phone.svg"} alt="" />
+      <img src={logo} alt="" />
       Tablecall
     </a>
   );
@@ -81,9 +84,13 @@ function App() {
   const [reel, setReel] = useState(""),
     [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState("");
+  const [shortlist, setShortlist] = useState<Shortlist>();
   const input = useRef<HTMLInputElement>(null),
     dialog = useRef<HTMLDialogElement>(null);
   const live = receipts.some(active);
+  const unseen = (r: Receipt) =>
+    !r.seen && !active(r) && r.status !== "cancelled";
+  const updated = receipts.some(unseen);
   async function refresh() {
     try {
       const r = await api<Receipt[]>("requests");
@@ -128,6 +135,21 @@ function App() {
     );
     return () => clearInterval(timer);
   }, [live, offline]);
+  useEffect(() => {
+    if (guide) return;
+    const resume = () => {
+      if (!document.hidden) void load();
+    };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) resume();
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", restored);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", restored);
+    };
+  }, []);
   useEffect(() => {
     const d = dialog.current;
     if (!d) return;
@@ -205,7 +227,13 @@ function App() {
           >
             {guide ? <ShieldCheck size={18} /> : <ReceiptText size={18} />}
             {guide ? "Privacy" : "My requests"}{" "}
-            {live && <span className="pulse" aria-label="Active" />}
+            {(live || updated) && (
+              <span
+                role="img"
+                className="pulse"
+                aria-label={updated ? "New update" : "Active"}
+              />
+            )}
           </button>
           <button
             className="hamburger"
@@ -235,11 +263,25 @@ function App() {
           </div>
           <img
             className="phone"
-            src={base + "art/phone.webp"}
+            src={picture("phone")}
             alt="A red rotary phone with a spaghetti cord wrapped around a fork"
           />
         </section>
         <section className="directory" aria-label="Restaurant directory">
+          {updated && !panel && (
+            <button className="inbox" onClick={showRequests}>
+              <ReceiptText size={19} /> A call update is ready
+              <ChevronRight size={19} />
+            </button>
+          )}
+          {shortlist && (
+            <div className="repeat">
+              <span>Using choices for this visit</span>
+              <button className="text" onClick={() => setShortlist(undefined)}>
+                Clear choices <X size={15} />
+              </button>
+            </div>
+          )}
           <div className="search">
             <Search size={23} />
             <input
@@ -330,7 +372,7 @@ function App() {
                         <img
                           width="504"
                           height="333"
-                          src={base + "art/" + p.art + ".webp"}
+                          src={picture(p.art)}
                           alt=""
                           loading="lazy"
                         />
@@ -465,6 +507,8 @@ function App() {
               key={panel.place.id}
               p={panel.place}
               allergens={data.allergens}
+              shortlist={shortlist}
+              reuse={setShortlist}
               code={reel}
               onSuccess={(r) => {
                 setReceipts((list) => [
@@ -519,7 +563,10 @@ function App() {
                   <div>
                     <small>{when(r.created)}</small>
                     <h3>{all.find((p) => p.id === r.place)?.name}</h3>
-                    <span>{states[r.status]}</span>
+                    <span>
+                      {unseen(r) ? "New · " : ""}
+                      {states[r.status]}
+                    </span>
                   </div>
                   <ChevronRight />
                 </button>
@@ -595,6 +642,11 @@ function App() {
                 Your information
               </div>
               <h2>Privacy</h2>
+              <p>
+                If you choose to reuse allergies and topics, they stay in this
+                tab until you clear them, refresh or close the page. Dish names
+                never carry over.
+              </p>
               {guide ? (
                 <>
                   <h3>On this device</h3>
@@ -605,7 +657,7 @@ function App() {
                     clipboard.
                   </p>
                   <p>
-                    GitHub Pages serves the guide and can log page and file
+                    When hosted on GitHub Pages, GitHub can log page and file
                     requests. Map and source links open external sites. The
                     guide doesn’t call restaurants or collect responses.
                   </p>
@@ -742,8 +794,9 @@ function Reel({
       </div>
       <h2>Seen a Reel?</h2>
       <p>
-        Add its code so we can count visits and requests from that video. It’s
-        optional. We never share allergy details with Instagram.
+        Add its code so we can count visits, question previews and requests from
+        that video. It’s optional. We never share allergy details with
+        Instagram.
       </p>
       <label className="block" htmlFor="code">
         Reel code

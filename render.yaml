@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: tablecall
+    runtime: docker
+    region: oregon
+    plan: starter
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    disk:
+      name: tablecall-state
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: TABLECALL_SECRET
+        generateValue: true
+      - key: STUDIO_PASSWORD
+        generateValue: true
+      - key: CALLS_ENABLED
+        value: "no"
+      - key: CALL_LIMIT
+        value: "0"
+      - key: STUDIO_ENABLED
+        value: "yes"
+      - key: PUBLISH_ENABLED
+        value: "no"

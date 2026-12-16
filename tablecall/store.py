@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import csv
 import hashlib
@@ -112,23 +113,39 @@ class Store:
         self.path = Path(path or os.environ.get("DATA_DIR", ROOT / "state"))
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
         key = os.environ.get("TABLECALL_KEY")
+        material = os.getenv("TABLECALL_SECRET", "")
+        if not key and len(material) >= 32:
+            key = base64.urlsafe_b64encode(hashlib.sha256(("tablecall:v1:" + material).encode()).digest()).decode()
         if not key:
-            if os.environ.get("PUBLIC_ORIGIN"):
-                raise RuntimeError("Set a persistent TABLECALL_KEY before exposing this service")
+            if os.environ.get("PUBLIC_ORIGIN") or os.environ.get("RENDER_EXTERNAL_URL") or material:
+                raise RuntimeError(
+                    "Set a persistent TABLECALL_KEY or strong generated TABLECALL_SECRET before exposing this service"
+                )
             f = self.path / "dev.key"
             if not f.exists():
+                # The web service and Studio may start at the same time on a fresh volume.
+                temp = self.path / (secrets.token_hex(12) + ".tmp")
                 try:
-                    with f.open("xb") as out:
-                        os.chmod(f, 0o600)
+                    with temp.open("xb") as out:
+                        os.chmod(temp, 0o600)
                         out.write(Fernet.generate_key())
+                    os.link(temp, f)
                 except FileExistsError:
                     pass
+                finally:
+                    temp.unlink(missing_ok=True)
             key = f.read_text().strip()
         self.key = key.encode()
         self.cipher = Fernet(self.key)
         with self.db() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            fingerprint = self.digest("key-check")
+            db.execute("INSERT OR IGNORE INTO runtime VALUES('check',?)", (fingerprint,))
+            if not hmac.compare_digest(
+                db.execute("SELECT value FROM runtime WHERE key='check'").fetchone()[0], fingerprint
+            ):
+                raise RuntimeError("Wrong volume key. Restore the original before starting Tablecall.")
 
     @contextlib.contextmanager
     def db(self, write=False):
@@ -172,13 +189,21 @@ class Store:
             )
 
     def cleanup(self, now):
+        from .calls import record
+
         with self.db(True) as c:
             c.execute("DELETE FROM requests WHERE created<=?", (now - TTL,))
             c.execute("DELETE FROM throttles WHERE expire<=?", (now,))
-            c.execute(
-                "UPDATE requests SET status='failed',changed=? WHERE (status='queued' AND due<?) OR (status IN ('dialing','ringing','talking') AND changed<?)",
-                (now, now - 900, now - 600),
-            )
+            expired = c.execute(
+                """SELECT * FROM requests WHERE (status='queued' AND due<?)
+                    OR (status IN ('dialing','ringing','talking') AND changed<?)""",
+                (now - 900, now - 600),
+            ).fetchall()
+            for row in expired:
+                # A lost callback must not leave unconfirmed transcriptions in storage.
+                content = self.unpack(row)
+                partial = any(q.get("confirmed") for q in content["questions"])
+                record(self, c, row, content, "inconclusive" if partial else "failed", now)
             c.execute(
                 "UPDATE attempts SET place=NULL,number_hash=NULL WHERE created<? AND place IS NOT NULL",
                 (now - TTL,),

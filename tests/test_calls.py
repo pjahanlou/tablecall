@@ -1,0 +1,409 @@
+"""Synthetic, reserved 555 lines and signed fixtures. These are NOT evidence of restaurant interactions."""
+
+import json
+import os
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from twilio.request_validator import RequestValidator
+
+from tablecall import app, calls, ops
+from tablecall.questions import window
+from tablecall.store import DAY, PLACES, SF, TTL
+
+SITE = "https://tablecall.invalid"
+PLACE = next(iter(PLACES))
+TO = "+14155550100"
+FROM = "+14155550102"
+SID = "CA" + "1" * 32
+NOW = int(datetime(2026, 12, 15, 14, 15, tzinfo=SF).timestamp())
+POST = {"X-Tablecall": "1"}
+PICK = {
+    "place": PLACE,
+    "scope": "dish",
+    "dish": "Test tacos",
+    "allergens": ["Peanuts", "Tree nuts"],
+    "topics": ["ingredients", "accommodations", "cross_contact"],
+}
+
+
+def client(store):
+    c = TestClient(app.create_app(store, False), base_url=SITE, headers=POST)
+    assert c.get("/api/bootstrap").is_success
+    return c
+
+
+@pytest.fixture
+def live(store, monkeypatch):
+    for k, v in dict(
+        PUBLIC_ORIGIN=SITE,
+        TWILIO_ACCOUNT_SID="AC" + "2" * 32,
+        TWILIO_AUTH_TOKEN="test-only",
+        TWILIO_FROM=FROM,
+        CALLS_ENABLED="yes",
+        CALL_LIMIT="1",
+    ).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(app, "current", lambda: NOW)
+    original = calls.handle
+    monkeypatch.setattr(
+        calls, "handle", lambda store, key, event, params: original(store, key, event, params, NOW + 25)
+    )
+    with store.db(True) as c:
+        c.execute(
+            "INSERT INTO restaurants VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                PLACE,
+                TO,
+                SITE,
+                "test reference",
+                NOW - 60,
+                NOW + DAY,
+                780,
+                960,
+                "0123456",
+                0,
+                json.dumps(["Test tacos"]),
+            ),
+        )
+    # No real network even if the implementation changes.
+    monkeypatch.setattr(
+        httpx, "post", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("real network disabled"))
+    )
+    return client(store)
+
+
+def queue(c):
+    r = c.post("/api/review", json=PICK)
+    assert r.status_code == 200, r.text
+    assert r.json()["token"]
+    submit = {**PICK, "token": r.json()["token"], "consent": True}
+    r = c.post("/api/requests", json=submit)
+    assert r.status_code == 200, r.text
+    assert c.post("/api/requests", json=submit).json()["id"] == r.json()["id"]
+    return r.json()["id"]
+
+
+def hook(c, key, event, **kw):
+    path = f"/voice/{key}/{event}"
+    fields = dict({"AccountSid": os.environ["TWILIO_ACCOUNT_SID"], "CallSid": SID, "To": TO, "From": FROM}, **kw)
+    signed = RequestValidator(os.environ["TWILIO_AUTH_TOKEN"]).compute_signature(SITE + path, fields)
+    response = c.post(path, headers={"X-Twilio-Signature": signed}, data=fields)
+    assert response.status_code == 200, response.text
+    return ET.fromstring(response.content)
+
+
+def turn(c, key, n, s, confidence="0.96"):
+    return hook(c, key, "turn-" + str(n), SpeechResult=s, Confidence=confidence)
+
+
+def begin(c, store):
+    key = queue(c)
+    assert calls.reserve(store, NOW) == (key, TO)
+    assert not calls.reserve(store, NOW)
+    assert c.post("/voice/" + key + "/start", data={"To": TO}).status_code == 403
+    assert hook(c, key, "start", To=FROM).find("Hangup") is not None
+    initial = hook(c, key, "start")
+    assert initial.find("Gather").get("input") == "dtmf"
+    text = initial.find("Say").text
+    assert "automated" in text and "transcribe" in text and "peanuts" not in text
+    return key
+
+
+def start(c, store):
+    key = begin(c, store)
+    x = hook(c, key, "turn-1", Digits="1")
+    assert "speech" in x.find("Gather").get("input")
+    x = turn(c, key, 2, "kitchen")
+    assert "Test tacos" in x.find("Gather/Say").text
+    return key
+
+
+def test_preview_only(store):
+    c = client(store)
+    assert len(c.get("/api/bootstrap").json()["places"]) == 100
+    assert c.post("/api/review", json=PICK).json()["token"] is None
+    assert c.post("/api/requests", json={**PICK, "consent": True, "token": "invented"}).status_code == 400
+    assert c.get("/api/requests").json() == []
+    assert c.post("/api/review", headers={"Sec-Fetch-Site": "cross-site"}, json=PICK).status_code == 403
+    assert c.post("/api/review", json={**PICK, "dish": "<Say>Hi!</Say>"}).status_code == 422
+    assert c.post("/api/review", json={**PICK, "dish": "X" * 20000}).status_code == 413
+    assert c.post("/api/review", json={**PICK, "phone": FROM}).status_code == 422
+
+
+def test_consent_scope(live, store):
+    c = live
+    token = c.post("/api/review", json=PICK).json()["token"]
+    base = {**PICK, "token": token, "consent": True}
+    assert c.post("/api/requests", json={**base, "consent": False}).status_code == 422
+    assert c.post("/api/requests", json={**base, "topics": ["fryer"]}).status_code == 409
+    assert c.post("/api/review", json={**PICK, "dish": "unreviewed"}).json()["token"] is None
+    assert client(store).post("/api/requests", json=base).status_code == 409
+    assert c.post("/api/requests", headers={"Origin": "https://elsewhere.invalid"}, json=base).status_code == 403
+    key = queue(c)
+    assert c.post(f"/api/requests/{key}/cancel", json={}).is_success
+    assert not calls.reserve(store, NOW)
+
+
+def test_receipt_and_delivery(live, store):
+    c = live
+    key = start(c, store)
+    for i in range(3):
+        n = 3 + 2 * i
+        turn(c, key, n, "test only phrase")
+        assert "text" not in c.get("/api/requests").json()[0]["questions"][i]
+        assert turn(c, key, n, "replay").find("Hangup") is not None
+        assert hook(c, key, "turn-" + str(n + 1), CallSid="CA" + "9" * 32, Digits="1").find("Hangup") is not None
+        turn(c, key, n + 1, "Yes.")
+    res = c.get("/api/requests")
+    r = res.json()[0]
+    assert r["status"] == "answered" and r["role"] == "Kitchen staff"
+    assert r["reference"] == SID[-10:]
+    assert all(q["confirmed"] and q["text"] == "test only phrase" for q in r["questions"])
+    assert "no-store" in res.headers["Cache-Control"]
+    assert SID not in res.text
+    assert client(store).get("/api/requests").json() == []
+    assert client(store).post(f"/api/requests/{key}/delete", json={}).status_code == 404
+    assert c.post(f"/api/requests/{key}/seen", json={}).is_success
+    assert ops.audit(store)["recent"][0]["result_opened"]
+    with store.db() as db:
+        assert b"test only phrase" not in db.execute("SELECT payload FROM requests").fetchone()[0]
+    assert c.post(f"/api/requests/{key}/delete", json={}).is_success
+    assert not c.get("/api/requests").json()
+    assert ops.audit(store)["attempts"] == 1
+
+
+def test_gaps_and_redaction(live, store):
+    c = live
+    key = start(c, store)
+    turn(c, key, 3, "I am not sure")
+    turn(c, key, 4, "Yes")
+    turn(c, key, 5, "test only phrase", "0.3")
+    turn(c, key, 6, "Call me at 4155550100")
+    turn(c, key, 7, "uncorrected")
+    turn(c, key, 8, "No")
+    hook(c, key, "status", CallStatus="completed")
+    r = c.get("/api/requests").json()[0]
+    assert r["status"] == "inconclusive" and r["questions"][0]["unclear"]
+    assert "reason" in r["questions"][1]
+    assert all(word not in str(r["questions"]) for word in ["415555", "uncorrected", "test only phrase"])
+
+
+@pytest.mark.parametrize(
+    ("status", "expect"),
+    [("no-answer", "unanswered"), ("busy", "unanswered"), ("failed", "failed"), ("completed", "unanswered")],
+)
+def test_no_answer(live, store, status, expect):
+    key = queue(live)
+    calls.reserve(store, NOW)
+    hook(live, key, "status", CallStatus=status)
+    r = live.get("/api/requests").json()[0]
+    assert r["status"] == expect and all("text" not in q for q in r["questions"])
+
+
+def test_optout(live, store):
+    key = start(live, store)
+    turn(live, key, 3, "sample")
+    turn(live, key, 4, "yes")
+    turn(live, key, 5, "Stop calling")
+    r = live.get("/api/requests").json()[0]
+    assert r["status"] == "declined" and "sample" not in str(r)
+    with store.db() as c:
+        assert c.execute("SELECT optout FROM restaurants").fetchone()[0] == 1
+
+
+def test_reservation_rechecks(live, store):
+    queue(live)
+    with store.db(True) as c:
+        c.execute("UPDATE restaurants SET optout=1")
+    assert calls.reserve(store, NOW) is None
+    assert ops.audit(store)["attempts"] == 0
+
+
+def test_schedule_and_cleanup(live, store):
+    key = queue(live)
+    with store.db() as c:
+        r = c.execute("SELECT * FROM restaurants").fetchone()
+    assert window(r, NOW) == NOW
+    assert window(r, NOW - 7200) == NOW - 4500
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        assert list(pool.map(lambda _: calls.reserve(store, NOW), range(5))).count((key, TO)) == 1
+    store.cleanup(NOW + 700)
+    assert live.get("/api/requests").json()[0]["status"] == "failed"
+    store.cleanup(NOW + TTL)
+    assert not live.get("/api/requests").json()
+    assert not live.get("/api/bootstrap").json()["places"][0]["available"]
+
+
+def test_rest_boundary(live, store, monkeypatch):
+    key = queue(live)
+
+    def send(url, data, **kw):
+        assert url.endswith("/Calls.json")
+        assert data["Record"] == "false" and data["To"] == TO
+        assert data["Url"] == SITE + "/voice/" + key + "/start"
+        return httpx.Response(201, json={"sid": SID}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", send)
+    assert calls.dial(store, NOW)
+    assert not calls.dial(store, NOW)
+    assert live.get("/api/requests").json()[0]["status"] == "ringing"
+
+
+def test_voluntary_attribution(live, store):
+    from studio.runtime import ensure, history, update
+
+    ensure(store, "2026-12-16")
+    code = history(store)[0]["code"]
+    assert live.post("/api/reel/" + code, json={}).status_code == 404
+    assert history(store)[0]["events"] is None
+    update(store, code, state="published", published=NOW - 10)
+    assert live.post("/api/reel/" + code, json={}).is_success
+    assert live.post("/api/reel/" + code, json={}).is_success
+    assert history(store)[0]["events"]["visit"] == 1
+    assert history(store)[0]["events"]["delivered"] is None
+    r = live.post("/api/review", json={**PICK, "code": code}).json()
+    assert history(store)[0]["events"]["offer"] == 1
+    assert history(store)[0]["events"]["submitted"] == 0
+    body = {**PICK, "token": r["token"], "code": code, "consent": True}
+    key = live.post("/api/requests", json=body).json()["id"]
+    assert calls.reserve(store, NOW)
+    hook(live, key, "start")
+    hook(live, key, "turn-1", Digits="1")
+    turn(live, key, 2, "kitchen")
+    turn(live, key, 3, "test only phrase")
+    turn(live, key, 4, "yes")
+    hook(live, key, "status", CallStatus="completed")
+    for _ in range(2):
+        assert live.post("/api/requests/" + key + "/seen", json={}).is_success
+    events = history(store)[0]["events"]
+    assert all(events[k] == 1 for k in ("review", "submitted", "response", "delivered", "inconclusive"))
+    assert events["answered"] == 0
+    assert not set(["dish", "allergens", "owner", "request_id"]) & set(events)
+
+
+def test_queue_reserves_global_capacity(live, store):
+    second = list(PLACES)[1]
+    with store.db(True) as db:
+        db.execute(
+            """INSERT INTO restaurants SELECT ?,?,source,permission,verified,expires,
+            opens,closes,days,optout,dishes FROM restaurants WHERE place=?""",
+            (second, "+14155550103", PLACE),
+        )
+    other = client(store)
+    second_pick = {**PICK, "place": second}
+    offer = other.post("/api/review", json=second_pick).json()
+    assert offer["token"]
+    second_request = {**second_pick, "token": offer["token"], "consent": True}
+    first = queue(live)
+    assert not any(v["available"] for v in other.get("/api/bootstrap").json()["places"])
+    assert other.post("/api/requests", json=second_request).status_code == 409
+    assert live.post(f"/api/requests/{first}/cancel", json={}).is_success
+    second_result = other.post("/api/requests", json=second_request).json()
+    assert calls.reserve(store, NOW) == (second_result["id"], "+14155550103")
+    hook(other, second_result["id"], "status", To="+14155550103", CallStatus="no-answer")
+    assert not any(v["available"] for v in live.get("/api/bootstrap").json()["places"])
+
+
+@pytest.mark.parametrize("limit", ["", "0", "-1", "NaN", "1.2", "999999999999"])
+def test_invalid_call_budgets_fail_closed(live, monkeypatch, limit):
+    monkeypatch.setenv("CALL_LIMIT", limit)
+    assert not calls.enabled()
+    assert live.post("/api/review", json=PICK).json()["token"] is None
+
+
+def test_new_staff_requires_fresh_consent(live, store):
+    key = start(live, store)
+    handoff = turn(live, key, 3, "One second, let me get the chef")
+    assert handoff.find("Pause") is not None
+    assert "automated" in handoff.findall("Say")[-1].text
+    assert handoff.find("Gather").get("input") == "dtmf"
+    row = live.get("/api/requests").json()[0]
+    assert "role" not in row and "consent" not in row
+    # Saying yes cannot stand in for the keypad on the permission step.
+    assert turn(live, key, 4, "yes").find("Hangup") is not None
+    assert live.get("/api/requests").json()[0]["status"] == "unanswered"
+
+
+def test_resumed_handoff_never_mix_roles(live, store):
+    key = begin(live, store)
+    hook(live, key, "turn-1", Digits="1")
+    turn(live, key, 2, "please hold")
+    hook(live, key, "turn-3", Digits="1")
+    turn(live, key, 4, "cook")
+    turn(live, key, 5, "test only phrase")
+    turn(live, key, 6, "yes")
+    turn(live, key, 7, "let me transfer you")
+    row = live.get("/api/requests").json()[0]
+    assert row["role"] == "Cook"
+    assert row["status"] == "inconclusive"
+    assert row["questions"][0]["confirmed"]
+    assert "text" not in row["questions"][1]
+
+
+def test_generic_assurances_and_contacts():
+    for answer in (
+        "no",
+        "all good",
+        "as far as I know",
+        "I guess",
+        "guaranteed",
+        "It is safe",
+        "could have changed",
+    ):
+        assert calls.uncertain(answer)
+    for private in ("text me at", "five five five oh one oh zero", "My name is", "example@example.invalid"):
+        assert not calls.usable(private, 0.97)
+
+
+def test_provider_status_and_price_are_separate(live, store, monkeypatch):
+    key = start(live, store)
+    turn(live, key, 3, "test only phrase")
+    turn(live, key, 4, "yes")
+    hook(live, key, "status", CallStatus="completed")
+    live.post(f"/api/requests/{key}/seen", json={})
+    body = {
+        "sid": SID,
+        "account_sid": os.environ["TWILIO_ACCOUNT_SID"],
+        "to": TO,
+        "from": FROM,
+        "status": "completed",
+        "duration": "60",
+        "price": None,
+        "price_unit": "USD",
+    }
+
+    def get(url, auth, **kwargs):
+        assert url.endswith("/" + SID + ".json") and auth == calls.auth()
+        return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", get)
+    assert ops.audit(store)["provider_checked_replies_opened"] == 0
+    ops.reconcile(store)
+    a = ops.audit(store)
+    assert a["unpriced_attempts"] == 1 and a["provider_checked_replies_opened"] == 1
+    assert a["recent"][0]["seconds"] == 60 and a["recent"][0]["voice_cost"] is None
+    assert SID not in str(a) and TO not in str(a) and "test only phrase" not in str(a)
+    body["to"] = FROM
+    with pytest.raises(ValueError, match="identity"):
+        ops.reconcile(store)
+    body.update(to=TO, price="-0.0100")
+    ops.reconcile(store)
+    assert ops.audit(store)["voice_charges"] == [{"currency": "USD", "cost": 0.01, "n": 1, "priced": 1}]
+
+
+def test_timeout_removes_unconfirmed_wording(live, store):
+    key = start(live, store)
+    turn(live, key, 3, "test only phrase")
+    turn(live, key, 4, "yes")
+    turn(live, key, 5, "private test input")
+    store.cleanup(NOW + 720)
+    with store.db() as db:
+        r = db.execute("SELECT * FROM requests").fetchone()
+        assert r["status"] == "inconclusive"
+        assert "private test input" not in str(store.unpack(r))
+        assert store.unpack(r)["questions"][0]["confirmed"]

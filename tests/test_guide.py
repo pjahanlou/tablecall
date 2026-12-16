@@ -98,3 +98,46 @@ def test_guide(url, width):
             for m, path in reqs
         ), reqs
         b.close()
+
+
+def test_memory_only_choices_and_card(url):
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
+        p = b.new_page(viewport={"width": 390, "height": 900}, reduced_motion="reduce")
+        p.set_default_timeout(6000)
+        p.goto(url, wait_until="networkidle")
+        p.locator(".restaurant").first.click()
+        p.get_by_role("button", name="Peanuts", exact=True).click()
+        p.get_by_role("button", name="Tree nuts", exact=True).click()
+        p.get_by_text("Specific dish").click()
+        p.locator("#dish").fill("tacos")
+        p.get_by_text("Shared fryers & cooking oil").click()
+        p.get_by_text("Reuse these allergies", exact=False).click()
+        p.get_by_text("Review questions").click()
+        p.get_by_text("Show questions to staff").click()
+        assert len(p.locator(".staffcard li").all()) == 4
+        assert "tacos" in p.locator(".staffcard").text_content()
+        assert "Peanuts · Tree nuts" in p.locator(".staffcard").inner_text()
+        axe(p)
+        if out := os.getenv("SCREENSHOTS"):
+            from pathlib import Path
+
+            dest = Path(out)
+            dest.mkdir(exist_ok=True, parents=True)
+            p.screenshot(path=dest / "staff-card.png")
+        p.get_by_text("Back to questions").click()
+        p.keyboard.press("Escape")
+        assert p.get_by_text("Clear choices").is_visible()
+        p.locator(".restaurant").nth(1).click()
+        assert p.locator('button[aria-pressed="true"]').filter(has_text="Peanuts").count() == 1
+        assert not p.locator("#dish").count()
+        assert p.get_by_label("Shared fryers & cooking oil").is_checked()
+        assert "tacos" not in p.locator("dialog").inner_text()
+        p.keyboard.press("Escape")
+        assert p.evaluate("Object.keys(localStorage).length+Object.keys(sessionStorage).length") == 0
+        p.reload(wait_until="networkidle")
+        assert not p.get_by_text("Clear choices").count()
+        p.locator(".restaurant").nth(1).click()
+        assert p.get_by_role("button", name="Peanuts", exact=True).get_attribute("aria-pressed") == "false"
+        assert not p.get_by_label("Shared fryers & cooking oil").is_checked()
+        b.close()

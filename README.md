@@ -28,3 +28,29 @@ gh api -H 'Accept: application/vnd.github.raw+json' 'repos/dbrown540/nb-food/con
 ```
 
 DM Sans and Fraunces are distributed under the SIL Open Font License. See web/public/licenses for notices.
+
+## Diner service and Studio
+
+The full application is a separate Python service. It serves the React build, processes signed phone callbacks and supports an optional Studio worker. The public Pages site cannot make calls, track conversions or publish videos. A server with persistent storage and a public HTTPS origin is required for those features. No partner enrollment or vendor secrets are included.
+
+For local development, install FFmpeg, ffprobe, DejaVu Sans Mono Bold and Chromium. After the guide setup above, run these commands from the repo root with the virtual environment activated.
+
+```sh
+npm run build --prefix web
+pytest -q
+python -m studio draft
+python -m studio report
+python -m tablecall.ops audit
+python -m ops.service
+```
+
+The default port is 3000. Check /health for the worker and directory size. To edit the UI with live refresh, run `npm run dev --prefix web` in a second terminal. The editor proxy expects the Python server on port 3000. To test unattended drafting, start the Python service with `STUDIO_ENABLED=yes`. Enable the read-only /studio dashboard by setting STUDIO_PASSWORD to a long random value in the service environment. Sign in as studio. Never use real credentials or customer data in tests.
+
+[Operations and live checks](docs/OPERATIONS.md) cover deployment, consent, provider access, evidence, monitoring and shutdown. [Pilot measurement](docs/PILOT.md) describes costs, attribution and decision criteria.
+
+### Boundaries
+
+- Search does not query a third-party API. The service can call only operator-approved locations and read only approved menu terms or the whole-kitchen script. A diner must approve the exact question list.
+- The call worker identifies itself as automated. It asks for permission by keypad before speech capture, transcribes replies and asks staff to confirm each readback. No affirmative readback means no quote. Never interpret a transcript as medical clearance.
+- The Studio reads only its editorial library, aggregate counters and provider statistics. It cannot use private call records as content. The three files from a local draft are not public Reels.
+- Tests use test-only 555 lines, signed fixtures and isolated metrics. No suite proves the sound of a real phone call, Instagram permissions or live delivery.

@@ -35,6 +35,10 @@ class Selection(BaseModel):
         return self
 
 
+class Preview(Selection):
+    code: str = Field(default="", max_length=24, pattern="^[a-z0-9-]*$")
+
+
 class Approval(Selection):
     consent: Literal[True]
     token: str = Field(max_length=180)

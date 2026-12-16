@@ -14,7 +14,9 @@ import {
   Trash2,
   Clock3,
   PhoneMissed,
+  Share2,
   FileCheck2,
+  IdCard,
 } from "lucide-react";
 import {
   Receipt,
@@ -30,6 +32,7 @@ import {
   topics,
   states,
   active,
+  Shortlist,
 } from "./api";
 const toggle = (arr: string[], name: string) =>
   arr.includes(name) ? arr.filter((n) => n !== name) : [...arr, name];
@@ -61,7 +64,60 @@ function Safety() {
     </p>
   );
 }
-function CopyQuestions({ r, p }: { r: Review; p: Place }) {
+function StaffCard({
+  r,
+  allergens,
+  dish,
+  exit,
+}: {
+  r: Review;
+  allergens: string[];
+  dish: string;
+  exit: () => void;
+}) {
+  useEffect(() => {
+    const el = document.querySelector<HTMLElement>(".staffcard");
+    el?.focus({ preventScroll: true });
+    document.querySelector("dialog")?.scrollTo(0, 0);
+  }, []);
+  return (
+    <>
+      <section
+        className="staffcard"
+        aria-label="Allergy questions for staff"
+        tabIndex={-1}
+      >
+        <div className="eyebrow">
+          <IdCard size={20} /> Food allergy
+        </div>
+        <h2>{allergens.join(" · ")}</h2>
+        <h3>{dish || "Your kitchen"}</h3>
+        <p>Could you check with the kitchen before I order?</p>
+        <ol>
+          {r.questions.map((q) => (
+            <li key={q.topic}>{q.question}</li>
+          ))}
+        </ol>
+        <p>
+          Please tell me if there’s anything you’re unsure about. Thank you!
+        </p>
+      </section>
+      <button className="subtle" type="button" onClick={exit}>
+        <ArrowLeft size={18} />
+        Back to questions
+      </button>
+    </>
+  );
+}
+function CopyQuestions({
+  r,
+  p,
+  onCard,
+}: {
+  r: Review;
+  p: Place;
+  onCard: () => void;
+}) {
   const [copied, setCopied] = useState(false),
     [select, setSelect] = useState(false);
   const text =
@@ -98,6 +154,35 @@ function CopyQuestions({ r, p }: { r: Review; p: Place }) {
           </>
         )}
       </button>
+      <button type="button" className="subtle" onClick={onCard}>
+        <IdCard size={19} />
+        Show questions to staff
+      </button>
+      {typeof navigator.share === "function" && (
+        <>
+          <button
+            type="button"
+            className="subtle"
+            onClick={async () => {
+              try {
+                await navigator.share({
+                  text,
+                  title: "Questions for " + p.name,
+                });
+              } catch (e) {
+                if ((e as Error).name !== "AbortError") setSelect(true);
+              }
+            }}
+          >
+            <Share2 size={17} />
+            Share questions
+          </button>
+          <span className="fine">
+            Sharing includes the allergy and questions. Choose the recipient
+            carefully.
+          </span>
+        </>
+      )}
       {select && (
         <>
           <label className="block">
@@ -119,15 +204,29 @@ type Props = {
   p: Place;
   allergens: string[];
   code: string;
+  shortlist?: Shortlist;
+  reuse: (value: Shortlist | undefined) => void;
   onSuccess: (r: Receipt) => void;
   onUncertain: () => void;
 };
-export function Ask({ p, allergens, code, onSuccess, onUncertain }: Props) {
-  const [which, setWhich] = useState<string[]>([]),
+export function Ask({
+  p,
+  allergens,
+  code,
+  onSuccess,
+  onUncertain,
+  shortlist,
+  reuse,
+}: Props) {
+  const [card, show] = useState(false);
+  const [again, keep] = useState(Boolean(shortlist));
+  const [which, setWhich] = useState<string[]>(shortlist?.allergens || []),
     [more, setMore] = useState(false);
   const [kitchen, setKitchen] = useState(true),
     [dish, setDish] = useState("");
-  const [fields, setFields] = useState(Object.keys(topics).slice(0, 3)),
+  const [fields, setFields] = useState(
+      shortlist?.topics || Object.keys(topics).slice(0, 3),
+    ),
     [review, setReview] = useState<Review>(),
     [busy, setBusy] = useState(false),
     [err, setErr] = useState(""),
@@ -165,7 +264,8 @@ export function Ask({ p, allergens, code, onSuccess, onUncertain }: Props) {
           }),
         );
       } else if (!review) {
-        setReview(await api("review", selection));
+        setReview(await api("review", { ...selection, code }));
+        reuse(again ? { allergens: which, topics: fields } : undefined);
         approve(false);
       }
     } catch (e) {
@@ -180,13 +280,22 @@ export function Ask({ p, allergens, code, onSuccess, onUncertain }: Props) {
     document
       .querySelector<HTMLElement>(".heading")
       ?.focus({ preventScroll: true });
-  }, [review]);
+  }, [review, card]);
   function back() {
     setReview(undefined);
     setErr("");
     setCheck(false);
     approve(false);
   }
+  if (card && review)
+    return (
+      <StaffCard
+        r={review}
+        dish={selection.dish}
+        allergens={which}
+        exit={() => show(false)}
+      />
+    );
   return (
     <form
       onSubmit={(e) => {
@@ -346,6 +455,23 @@ export function Ask({ p, allergens, code, onSuccess, onUncertain }: Props) {
               </label>
             ))}
           </fieldset>
+          <label className="check again">
+            <input
+              type="checkbox"
+              checked={again}
+              onChange={(e) => {
+                keep(e.target.checked);
+                if (!e.target.checked) reuse(undefined);
+              }}
+            />
+            <div>
+              Reuse these allergies and topics
+              <span className="fine">
+                For other restaurants in this tab until you refresh or clear
+                your choices.
+              </span>
+            </div>
+          </label>
           <span className="fine">
             {guide
               ? "Your questions stay on this device."
@@ -432,7 +558,7 @@ export function Ask({ p, allergens, code, onSuccess, onUncertain }: Props) {
           )}
         </button>
       )}
-      {review && <CopyQuestions r={review} p={p} />}
+      {review && <CopyQuestions r={review} p={p} onCard={() => show(true)} />}
     </form>
   );
 }
@@ -469,10 +595,26 @@ export function Result({
 }) {
   const [err, error] = useState(""),
     [confirm, set] = useState(false);
+  const [card, show] = useState(false);
   useEffect(() => {
-    if (!active(r) && document.visibilityState === "visible")
-      void api("requests/" + r.id + "/seen", {}).catch(() => {});
-  }, [r.id, r.status]);
+    if (active(r) || r.seen) return;
+    let pending = false;
+    const mark = () => {
+      if (pending || document.visibilityState !== "visible") return;
+      pending = true;
+      void api("requests/" + r.id + "/seen", {})
+        .then(() => refresh())
+        .catch(() => {
+          pending = false;
+        });
+    };
+    const frame = requestAnimationFrame(mark);
+    document.addEventListener("visibilitychange", mark);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", mark);
+    };
+  }, [r.id, r.status, r.seen]);
   async function act(action: string) {
     try {
       await api("requests/" + r.id + "/" + action, {});
@@ -483,6 +625,15 @@ export function Result({
       error(message(e));
     }
   }
+  if (card)
+    return (
+      <StaffCard
+        r={r}
+        dish={r.dish}
+        allergens={r.allergens}
+        exit={() => show(false)}
+      />
+    );
   return (
     <>
       <button className="text eyebrow" onClick={onBack}>
@@ -528,6 +679,12 @@ export function Result({
                 Call reference · {r.reference}
               </>
             )}
+            {r.provider_checked && (
+              <>
+                <br />
+                Call log checked · {when(r.provider_checked)}
+              </>
+            )}
           </p>
         </>
       )}
@@ -544,7 +701,9 @@ export function Result({
                 Staff confirmed readback · {when(q.confirmed)}
               </span>
               {q.unclear && (
-                <p className="caution">Uncertain · Check again in person</p>
+                <p className="caution">
+                  Needs clarification · Check with staff
+                </p>
               )}
             </>
           ) : (
@@ -568,7 +727,7 @@ export function Result({
             <PhoneCall size={18} />
             Call {tel(r.number)} yourself
           </a>
-          <CopyQuestions p={p} r={r} />
+          <CopyQuestions p={p} r={r} onCard={() => show(true)} />
         </>
       )}
       <p className="fine">Private to this browser until {when(r.expires)}.</p>

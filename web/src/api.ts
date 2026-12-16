@@ -1,4 +1,17 @@
-export const base = import.meta.env.BASE_URL;
+declare global {
+  interface Window {
+    localGuide?: {
+      directory: Directory;
+      art: Record<string, string>;
+      logo: string;
+    };
+  }
+}
+const local = import.meta.env.MODE === "guide" ? window.localGuide : undefined;
+export const base = local ? location.pathname : import.meta.env.BASE_URL;
+export const picture = (key: string) =>
+  local ? local.art[key] : base + "art/" + key + ".webp";
+export const logo = local ? local.logo : base + "phone.svg";
 export const guide = import.meta.env.MODE === "guide";
 type Directory = Data & { dish: Question[]; kitchen: Question[] };
 let directory: Directory;
@@ -67,7 +80,10 @@ export type Receipt = Review & {
   dish: string;
   reference?: string;
   provider_status?: string;
+  provider_checked?: number;
+  seen: boolean;
 };
+export type Shortlist = { allergens: string[]; topics: string[] };
 export const topics: Record<string, string> = {
   ingredients: "Ingredients & hidden sources",
   accommodations: "Changes the kitchen can make",
@@ -116,6 +132,10 @@ export const maps = (p: Place) =>
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   if (guide) {
     if (path === "bootstrap") {
+      if (local) {
+        directory = local.directory;
+        return directory as T;
+      }
       const res = await fetch(base + "directory.json");
       if (!res.ok) throw Error("Directory unavailable. Please refresh.");
       directory = await res.json();
