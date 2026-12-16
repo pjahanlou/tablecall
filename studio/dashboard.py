@@ -126,7 +126,7 @@ def overview(store):
             content.append(f'<h2>{h(day)}</h2><div class="reels">')
         p = r["plan"]
         data = report["instagram"]
-        events = r["events"] or {}
+        events = report["opt_in"] or {}
         content.append(
             f"""<article><div class="label">{h(p["format"])} / {h(p["style"])} · {h(r["state"])}</div>"""
         )
@@ -134,11 +134,20 @@ def overview(store):
             content.append(
                 f"""<video controls playsinline preload="metadata" aria-label="{h(p["hook"])}" src="/studio/reels/{h(r["code"])}.mp4#t=0.5"></video>"""
             )
-        content.append(f"""<h3>{h(p["hook"])}</h3><p>{h(p["rationale"])}</p>""")
+        content.append(f"""<h3>{h(p["hook"])}</h3>""")
+        if p.get("story"):
+            content.append(
+                "<small>Example · " + h(p["story"]["food"]) + " / " + h(p["story"]["allergy"]) + "</small>"
+            )
+        content.append(f"""<p>{h(p["rationale"])}</p>""")
         if p.get("evidence"):
             content.append("<small>Based on " + h(", ".join(p["evidence"])) + "</small>")
         if r["issue"]:
             content.append("<p class='error'>" + h(r["issue"]) + "</p>")
+        if report.get("withdrawn_reply"):
+            content.append(
+                "<p class='error'>A reply was withdrawn. This post’s call outcomes are excluded from comparisons.</p>"
+            )
         if r["permalink"]:
             content.append(
                 f"""<a target="_blank" rel="noreferrer" href="{h(r["permalink"])}">Instagram permalink ↗</a>"""

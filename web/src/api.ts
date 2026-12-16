@@ -26,7 +26,7 @@ export function buildList(choice: {
       ? words[0]
       : words.slice(0, -1).join(", ") + " or " + words[words.length - 1];
   const items = choice.dish ? directory.dish : directory.kitchen;
-  return items
+  const standard = items
     .filter((q) => choice.topics.includes(q.topic))
     .map((q) => ({
       ...q,
@@ -34,6 +34,15 @@ export function buildList(choice: {
         .replaceAll("allergylist", allergens)
         .replaceAll("DISHNAME", () => choice.dish),
     }));
+  if (!choice.topics.includes("ingredients")) return standard;
+  const followUps = matchedExamples(
+    directory.examples,
+    choice.dish,
+    choice.allergens,
+  )
+    .flatMap((ex) => ex.questions)
+    .filter((q) => choice.topics.includes(q.topic));
+  return [...standard.slice(0, 1), ...followUps, ...standard.slice(1)];
 }
 export type Place = {
   id: string;
@@ -48,7 +57,26 @@ export type Place = {
   verified: number | null;
   available: number | null;
 };
-export type Data = { places: Place[]; allergens: string[] };
+export type ExampleKey = { food: string; allergy: string };
+export type Example = ExampleKey & { names: string[]; questions: Question[] };
+export type Data = {
+  places: Place[];
+  allergens: string[];
+  examples: Example[];
+};
+export const matchedExamples = (
+  items: Example[] = [],
+  dish: string,
+  allergens: string[],
+) =>
+  items.filter(
+    (e) =>
+      allergens.includes(e.allergy) &&
+      e.names.includes(dish.trim().toLowerCase()),
+  );
+export const isFollowUp = (topic: string) => topic.startsWith("followup-");
+export const topicTitle = (key: string) =>
+  isFollowUp(key) ? "Dish follow-up" : topics[key];
 export type Venue = Pick<Place, "name" | "street" | "area">;
 export type Question = {
   question: string;
@@ -86,6 +114,7 @@ export type Receipt = Review & {
   provider_checked?: number;
   provider_seconds?: number;
   provider_disputed?: boolean;
+  withdrawn_at?: number;
   feedback?: "helped" | "missing";
   seen: boolean;
 };
@@ -103,6 +132,7 @@ export const states: Record<string, string> = {
   ringing: "Calling the restaurant",
   talking: "On the line",
   cancelled: "Call cancelled",
+  withdrawn: "Reply withdrawn",
   answered: "Staff replied",
   inconclusive: "More to confirm",
   declined: "Staff declined",

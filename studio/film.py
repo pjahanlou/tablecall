@@ -15,9 +15,9 @@ from PIL import Image, ImageDraw, ImageOps
 
 from tablecall.store import ROOT
 
-from . import tableware
+from . import pantry, tableware
 from .kitchen import icon
-from .library import IDS, SUBJECTS
+from .library import IDS, allergy_screen, story
 from .sound import make_score
 from .typeset import block, ease, font, label, lettering
 
@@ -149,6 +149,7 @@ def end(im, d, p, u):
         "ticket": (PAPER, RED, NAVY),
         "screen": (NAVY, PAPER, LEMON),
         "counter": (tableware.CLOTH, tableware.PAPER, tableware.BUTTER),
+        "pantry": (pantry.INK, pantry.CREAM, pantry.MINT),
     }[p["format"]]
     d.rectangle((0, 0, W, H), fill=bg)
     brand(im, ink)
@@ -195,7 +196,12 @@ def field(im, d, s, p, n, u):
         if p.get("version", 1) >= 3:
             label(im, "0" + str(n - 1) + "   /   ASK THE KITCHEN", 510, 288, 42, ink, "mono")
             burst(d, 508, 570, 217 + 7 * math.sin(4 * u), u, accent)
-            center(im, icon(IDS[p["subject"]], n - 2, 368, int(u * 13)), 508, 570 + 56 * (1 - ease(u / 0.45)))
+            center(
+                im,
+                icon(IDS[p["subject"]], n - 2, 368, int(u * 13), p.get("edition", 0)),
+                508,
+                570 + 56 * (1 - ease(u / 0.45)),
+            )
         else:
             label(im, "ASK THE KITCHEN", 510, 302, 42, ink, "mono")
             burst(d, 508, 587, 198 + 9 * math.sin(4 * u), u, accent)
@@ -259,7 +265,7 @@ def ticket(im, d, s, p, n, u):
         block(im, s.reveal, 508, 1111 + y, 768, 333, 79, BROWN, "sans", u - 0.1)
     elif n in (2, 3):
         if p.get("version", 1) >= 3:
-            center(im, icon(IDS[p["subject"]], n - 2, 275, int(u * 13)), 313, 620 + y)
+            center(im, icon(IDS[p["subject"]], n - 2, 275, int(u * 13), p.get("edition", 0)), 313, 620 + y)
             label(im, "0" + str(n - 1) + " / 02", 649, 620 + y, 80, RED, "mono")
         else:
             label(im, "0" + str(n - 1) + " / 02", 510, 633 + y, 104, RED, "mono")
@@ -317,7 +323,7 @@ def screen(im, d, s, p, n, u):
             "serif",
             u + 0.15,
         )
-        sid = IDS[p["subject"]]
+        sid = allergy_screen(p["subject"], p.get("edition", 0)) if n == 1 else IDS[p["subject"]]
         target = positions()[sid]
         asset = art("screens/" + sid + ("-allergy" if n == 1 else "-dish"), 773)
         before = art("screens/choose" if n == 1 else "screens/choose-dish", 773)
@@ -338,7 +344,12 @@ def screen(im, d, s, p, n, u):
         label(im, "EXAMPLE QUESTION   /   0" + str(n - 2), 508, 317, 37, NAVY, "mono")
         block(im, s.first if n == 3 else s.second, 504, 744, 834, 625, 113, NAVY, "bold", u + 0.16, RED)
         if p.get("version", 1) >= 3:
-            center(im, icon(IDS[p["subject"]], n - 3, 477, int(u * 13)), 505, 1292 + 45 * (1 - ease(u / 0.5)))
+            center(
+                im,
+                icon(IDS[p["subject"]], n - 3, 477, int(u * 13), p.get("edition", 0)),
+                505,
+                1292 + 45 * (1 - ease(u / 0.5)),
+            )
         else:
             center(im, art("phone", 467), 505, 1281)
         mark(d, 300, 1062, 404, u, NAVY)
@@ -361,7 +372,12 @@ def counter(im, d, s, p, n, u):
         tag(im, s.food, 510, 1002, ink, accent, 52)
         block(im, s.reveal, 510, 1282, 820, 388, 93, cream, "bold", u + 0.18)
     elif n in (2, 3):
-        center(im, icon(IDS[p["subject"]], n - 2, 458, int(u * 13)), 510, y + 24 * (1 - ease(u / 0.29)))
+        center(
+            im,
+            icon(IDS[p["subject"]], n - 2, 458, int(u * 13), p.get("edition", 0)),
+            510,
+            y + 24 * (1 - ease(u / 0.29)),
+        )
         tag(im, "ASK   /   0" + str(n - 1), 510, 298 if lower else 994, ink, tableware.CORAL, 41)
         block(
             im,
@@ -386,6 +402,46 @@ def counter(im, d, s, p, n, u):
     return cream
 
 
+def pantry_scene(im, d, s, p, n, u):
+    """Tin-label story. Uncover the allergy, then inspect two kitchen details."""
+    colors = [pantry.TOMATO, pantry.LILAC, pantry.MINT, pantry.HONEY, pantry.CREAM]
+    ink = pantry.INK
+    im.paste(pantry.backdrop([0, 1, 2, 1, 0][n]))
+    if n == 0:
+        tag(im, "ALLERGY QUESTIONS   /   SF", 510, 295, pantry.CREAM, ink, 36)
+        block(im, p["hook"], 510, 614, 840, 400, 116, ink, "serif", u + 0.34)
+        cy = int(953 + pantry.settle(u))
+        pantry.can(im, d, 510, cy, colors[n], u, inset=art(s.image, 368, 227))
+        pantry.burst(d, 510, 1130, u)
+        tag(im, s.food.upper(), 510, min(cy + 473, 1488), pantry.CREAM, ink, 37)
+    elif n == 1:
+        pantry.reveal(d, 510, 592, u)
+        if u > 0.55:
+            label(im, "ASK ABOUT", 510, 538, 36, pantry.LEMON, "mono")
+            block(im, s.avoid, 510, 635, 422, 123, 83, pantry.CREAM, "serif", u - 0.55)
+        for sign in (-1, 1):
+            pantry.spark(d, 510 + sign * 359, 536 + sign * 150, 52, u)
+        tag(im, "LOOK CLOSER", 510, 978, pantry.CREAM, ink, 41)
+        block(im, s.reveal, 510, 1285, 831, 400, 96, ink, "bold", u + 0.1)
+    elif n in (2, 3):
+        top = n == 2
+        cy = int((345 if top else 937) + pantry.settle(u))
+        drawing = icon(IDS[p["subject"]], n - 2, 277, int(u * 13), p.get("edition", 0))
+        pantry.can(im, d, 510, cy, colors[n], u, content=drawing)
+        pantry.burst(d, 510, cy + 188, u)
+        tag(im, f"ASK THE KITCHEN   /   0{n - 1}", 510, 951 if top else 298, pantry.CREAM, ink, 35)
+        block(im, s.first if top else s.second, 510, 1268 if top else 612, 848, 422, 97, ink, "bold", u + 0.2)
+    else:
+        label(im, "Tablecall", 510, 301, 73, ink, "italic")
+        block(im, "Confirm with staff\nwhen you order.", 510, 617, 834, 250, 94, ink, "serif", u + 0.28)
+        pantry.reveal(d, 510, 1205, u)
+        if u > 0.54:
+            center(im, art("phone", 396), 510, 1226 + math.floor(88 * (1 - ease((u - 0.54) / 0.3))))
+        for sign in (-1, 1):
+            pantry.spark(d, 510 + sign * 359, 1177 + sign * 111, 50, u)
+    return ink
+
+
 def frame(p, t):
     n = int(t // 3)
     u = t - n * 3
@@ -394,9 +450,9 @@ def frame(p, t):
     if n == 5:
         ink = end(im, d, p, u)
     else:
-        ink = {"field": field, "ticket": ticket, "screen": screen, "counter": counter}[p["format"]](
-            im, d, SUBJECTS[p["subject"]], p, n, u
-        )
+        ink = {"field": field, "ticket": ticket, "screen": screen, "counter": counter, "pantry": pantry_scene}[
+            p["format"]
+        ](im, d, story(p["subject"], p.get("edition", 0)), p, n, u)
     progress(d, t, ink)
     # Brief off-axis panel wipe on beat. Stills are never warped.
     if u > 2.81 and n != 5:
@@ -460,6 +516,7 @@ def render(p, path):
     # Avoid retaining the previous Reel's full-size photography on small hosts.
     ticket_bg.cache_clear()
     tableware.clear()
+    pantry.clear()
     backdrop.cache_clear()
     art.cache_clear()
     lettering.cache_clear()
@@ -493,6 +550,7 @@ def render(p, path):
         del stream, picture, container
         ticket_bg.cache_clear()
         tableware.clear()
+        pantry.clear()
         backdrop.cache_clear()
         art.cache_clear()
         icon.cache_clear()

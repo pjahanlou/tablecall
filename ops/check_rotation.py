@@ -1,5 +1,6 @@
 """Release engineering test. A compressed calendar in an isolated non-publishing container."""
 
+import argparse
 import datetime as dt
 import hashlib
 import json
@@ -14,7 +15,7 @@ from pathlib import Path
 import httpx
 
 
-def run():
+def run(full_library=False):
     if not __debug__:
         raise RuntimeError("Please enable assertions")
     if any(os.getenv(s) != "no" for s in ("CALLS_ENABLED", "PUBLISH_ENABLED", "STUDIO_ENABLED")):
@@ -31,7 +32,7 @@ def run():
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     os.environ["OMP_NUM_THREADS"] = "1"
     from studio.film import levels
-    from studio.library import SUBJECTS
+    from studio.library import story
     from studio.runtime import exclusive, history, movie, prepare
     from tablecall.store import Store
 
@@ -103,7 +104,7 @@ def run():
         m.start()
         tests = []
         with exclusive(store):
-            for i in range(9):
+            for i in range(36 if full_library else 9):
                 day = (dt.date(2026, 12, 16) + dt.timedelta(days=i)).isoformat()
                 start = time.monotonic()
                 prepare(store, day)
@@ -121,10 +122,18 @@ def run():
                         and row["events"] is None
                     )
                     lufs, peak = levels(path)
+                    plan = row["plan"]
+                    current = story(plan["subject"], plan.get("edition", 0))
+                    assert all(q in plan["caption"] for q in (current.first, current.second))
                     results.append(
                         dict(
-                            subject=SUBJECTS[row["plan"]["subject"]].food,
-                            format=row["plan"]["format"],
+                            subject=current.food,
+                            edition=plan.get("edition", 0),
+                            allergy=current.avoid,
+                            hook=plan["hook"],
+                            style=plan["style"],
+                            format=plan["format"],
+                            questions=[current.first, current.second],
                             bytes=path.stat().st_size,
                             LUFS=lufs,
                             peak_dBTP=peak,
@@ -152,12 +161,19 @@ def run():
         web.terminate()
         web.wait(timeout=12)
     allfiles = [p for t in tests for p in t["files"]]
-    assert len(allfiles) == len({p["subject"] for p in allfiles}) == len({p["sha256"] for p in allfiles}) == 27
+    expected = 108 if full_library else 27
+    assert len({p["subject"] for p in allfiles}) == 27
+    assert len(allfiles) == len({p["sha256"] for p in allfiles}) == expected
+    assert len({p["hook"] for p in allfiles}) == expected
+    assert len({tuple(p["questions"]) for p in allfiles}) == expected
+    assert len({(p["subject"], p["allergy"]) for p in allfiles}) == expected
     output = {
-        "scope": "Isolated accelerated QA on a single allowed logical CPU, with web service active and container networking disabled. Nine batches rendered consecutively. No time-based publishing, external calls, Instagram traffic or customer activity. No enforced memory limit.",
+        "scope": f"Isolated accelerated QA on a single allowed logical CPU, with web service active and container networking disabled. {len(tests)} batches rendered consecutively. No time-based publishing, external calls, Instagram traffic or customer activity. No enforced memory limit.",
         "completed_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "files": len(allfiles),
         "distinct_subjects": len(set(f["subject"] for f in allfiles)),
+        "distinct_hooks": len({p["hook"] for p in allfiles}),
+        "distinct_question_pairs": len({tuple(p["questions"]) for p in allfiles}),
         "max_batch_seconds": max(x["production_seconds"] for x in tests),
         "combined_bytes": sum(x["bytes"] for x in allfiles),
         "peak_sampled_process_RSS_KiB": max(usage),
@@ -172,4 +188,8 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument(
+        "--full-library", action="store_true", help="Render all 108 story variations on a test volume"
+    )
+    run(args.parse_args().full_library)

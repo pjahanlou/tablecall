@@ -2,10 +2,11 @@
 
 import random
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from itertools import permutations
 
+from .angles import ANGLES, Angle
 from .learning import insights
 
 
@@ -18,6 +19,7 @@ class Subject:
     reveal: str
     first: str
     second: str
+    angle: Angle | None = None
 
 
 # These are questions, not facts about any particular dish, recipe or establishment.
@@ -266,7 +268,7 @@ SUBJECTS = [
         "Do you share tools with nut desserts?",
     ),
 ]
-FORMATS = ("field", "ticket", "screen", "counter")
+FORMATS = ("field", "ticket", "screen", "counter", "pantry")
 HOOKS = ("curiosity", "pressure", "checklist", "specific")
 IDS = (
     "oil",
@@ -341,7 +343,42 @@ def key_code(day, slot, subject):
     return IDS[subject] + "-" + (suffix or day.replace("-", ""))
 
 
+def story(subject, edition=0):
+    """A stored plan without an edition refers to the original question pair."""
+    base = SUBJECTS[subject]
+    if edition == 0:
+        return base
+    if not 1 <= edition <= len(ANGLES[IDS[subject]]):
+        raise ValueError("Unknown story edition")
+    a = ANGLES[IDS[subject]][edition - 1]
+    return replace(base, avoid=a.avoid, hook=a.hook, reveal=a.reveal, first=a.first, second=a.second, angle=a)
+
+
+def stories():
+    for edition in range(4):
+        for subject in range(len(SUBJECTS)):
+            yield subject, edition, story(subject, edition)
+
+
+def allergy_screen(subject, edition):
+    """Use the same genuine capture whenever two example dishes share an allergen."""
+    if not edition:
+        return IDS[subject]
+    allergy = story(subject, edition).avoid
+    for i, s in enumerate(SUBJECTS):
+        if s.avoid == allergy:
+            return IDS[i]
+    return "select-" + allergy.casefold().replace(" ", "-")
+
+
 def hook_for(s, style):
+    if s.angle:
+        return {
+            "curiosity": s.hook,
+            "specific": f"Checking {s.food.lower()} for {s.avoid.lower()}?",
+            "checklist": f"{s.food}. Two checks for {s.avoid.lower()}.",
+            "pressure": s.angle.pressure,
+        }[style]
     return {
         "curiosity": s.hook,
         "specific": f"{s.food} and a food allergy?",
@@ -358,14 +395,19 @@ def allocate(options, styles, formats, prior, compare):
     order = [r["plan"] for r in sorted(prior, key=lambda r: r["day"], reverse=True)]
     past = {(p["subject"], p["style"], p["format"]) for p in order}
     hooks = {(p["subject"], p["style"]) for p in order[:90]}
+    actual_openings = {p.get("hook") for p in order[:270]}
     looks = {(p["subject"], p["format"]) for p in order[:60]}
     frequency = Counter(p["subject"] for p in order)
     openers = Counter(p["style"] for p in order[:30])
     choices = [tuple(styles)] if compare else list(permutations(styles, 3))
+    candidates = {
+        i: story(i, next(((p.get("edition", 0) + 1) % 4 for p in order if p["subject"] == i), 0)) for i in options
+    }
 
     def penalty(i, opener, fmt):
         return (
-            100000 * int((i, opener, fmt) in past)
+            1000000 * int(hook_for(candidates[i], opener) in actual_openings)
+            + 100000 * int((i, opener, fmt) in past)
             + 10000 * int((i, opener) in hooks)
             + 500 * int((i, fmt) in looks)
             + 20 * frequency[i]
@@ -386,17 +428,26 @@ def plan(day, history):
     report = insights(history)
     rng = random.Random("tablecall:" + day)
     prior = [r for r in history if r["day"] < day]
-    recent = {r["plan"]["subject"] for r in sorted(prior, key=lambda a: a["day"], reverse=True)[:21]}
+    newest = sorted(prior, key=lambda a: a["day"], reverse=True)
+    recent = {r["plan"]["subject"] for r in newest[:21]}
+    # Complete each round of 27 foods before starting another. Persist the position
+    # in a plan so day 91 can continue after the ledger trims its oldest rows.
+    previous = newest[0]["plan"] if newest else {}
+    offset = (previous.get("round_offset", len(prior) - 3) + 3) % len(SUBJECTS)
+    used = {r["plan"]["subject"] for r in newest[:offset]}
     formats = list(FORMATS[:3])
     if prior:
         # Keep one product demo. Rotate the other two positions across visual treatments.
         latest = sorted(prior, key=lambda r: r["day"], reverse=True)[:21]
         usage = Counter(r["plan"]["format"] for r in latest)
-        storytelling = [fmt for fmt in FORMATS if fmt != "screen"]
+        storytelling = [fmt for fmt in FORMATS if fmt != "screen" and (fmt != "pantry" or len(prior) >= 6)]
         rng.shuffle(storytelling)
         formats = sorted(storytelling, key=lambda fmt: usage[fmt])[:2] + ["screen"]
         rng.shuffle(formats)
-    options = [i for i in range(len(SUBJECTS)) if i not in recent]
+    options = [i for i in range(len(SUBJECTS)) if i not in recent | used]
+    if len(options) < 3:
+        # An older build could finish a round without using every subject.
+        options = [i for i in range(len(SUBJECTS)) if i not in recent]
     rng.shuffle(options)
     if not prior:
         options = [0, 1, 2]
@@ -422,7 +473,9 @@ def plan(day, history):
     for slot, fmt in enumerate(formats):
         style = styles[slot]
         idx = selected[slot]
-        s = SUBJECTS[idx]
+        last_story = next((r["plan"] for r in newest if r["plan"]["subject"] == idx), None)
+        edition = 0 if last_story is None else (last_story.get("edition", 0) + 1) % 4
+        s = story(idx, edition)
         code = key_code(day, slot, idx)
         hook = hook_for(s, style)
         # Keep both comparison clips on the original CTA. Change only the exploratory slot.
@@ -444,6 +497,9 @@ def plan(day, history):
         plans.append(
             {
                 "subject": idx,
+                "edition": edition,
+                "round_offset": offset,
+                "story": {"food": s.food, "allergy": s.avoid, "questions": [s.first, s.second]},
                 "format": fmt,
                 "style": style,
                 "action": action,

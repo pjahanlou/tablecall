@@ -132,6 +132,7 @@ def readiness(store, *, remote=False, now=None):
             "unpriced_attempts": proof["unpriced_attempts"],
             "opened_staff_replies_with_provider_match": proof["provider_checked_replies_opened"],
             "log_conflicts": sum(1 for r in proof["recent"] if r["provider_disputed"]),
+            "retained_withdrawal_notices": sum(r["status"] == "withdrawn" for r in proof["recent"]),
             "voluntary_ratings": proof["optional_feedback_on_visible_receipts"],
             "independent_staff_accuracy_review": None,
         },

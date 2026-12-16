@@ -264,6 +264,8 @@ def test_voluntary_attribution(live, store):
     assert live.post("/api/reel/" + code, json={}).status_code == 404
     assert history(store)[0]["events"] is None
     update(store, code, state="published", published=NOW - 10)
+    assert live.post("/api/reel/" + code, json={}).status_code == 404
+    update(store, code, permalink="https://www.instagram.com/reel/test-only/")
     assert live.post("/api/reel/" + code, json={}).is_success
     assert live.post("/api/reel/" + code, json={}).is_success
     assert history(store)[0]["events"]["visit"] == 1
@@ -665,7 +667,9 @@ def test_proof_credit_orders_and_voluntary_feedback(live, store, monkeypatch, or
 
     ensure(store, "2026-12-16")
     code = history(store)[0]["code"]
-    update(store, code, state="published", published=NOW - 10)
+    update(
+        store, code, state="published", published=NOW - 10, permalink="https://www.instagram.com/reel/test-only/"
+    )
     assert live.post("/api/reel/" + code, json={}).is_success
     choice = {**PICK, "code": code}
     token = live.post("/api/review", json=choice).json()["token"]
@@ -753,3 +757,76 @@ def test_withdrawal_during_call_suppresses_all_unshared_wording(live, store):
         data = store.unpack(c.execute("SELECT * FROM requests").fetchone())
         assert all("text" not in q and "confirmed" not in q for q in data["questions"])
         assert "role" not in data and "consent" not in data
+
+
+def test_withdrawal_wipes_content_and_reverses_verified_credit(live, store):
+    from studio.learning import insights
+    from studio.runtime import ensure, history, update
+    from tablecall import records
+
+    ensure(store, "2026-12-16")
+    code = history(store)[0]["code"]
+    update(
+        store, code, state="published", permalink="https://www.instagram.com/reel/test-only/", published=NOW - 10
+    )
+    assert live.post("/api/reel/" + code, json={}).is_success
+    selection = dict(PICK, code=code)
+    token = live.post("/api/review", json=selection).json()["token"]
+    key = live.post("/api/requests", json=dict(selection, consent=True, token=token)).json()["id"]
+    topic = f"/api/requests/{key}/"
+    assert calls.reserve(store, NOW)
+    hook(live, key, "start")
+    hook(live, key, "turn-1", Digits="1")
+    turn(live, key, 2, "kitchen")
+    with pytest.raises(ValueError):
+        ops.withdraw_reply(store, PLACE, SID, NOW + 30)
+    for i, keyword in enumerate(("peanuts and tree nuts", "substitute", "utensils")):
+        turn(live, key, 3 + 2 * i, "fixture keyword " + keyword)
+        turn(live, key, 4 + 2 * i, "yes")
+    r = live.get("/api/requests").json()[0]
+    assert r["status"] == "answered"
+    assert live.post(topic + "acknowledge-withdrawal", json={}).status_code == 409
+    assert live.post(topic + "seen", json={}).is_success
+    assert live.post(topic + "helped", json={}).is_success
+    log = ("completed", 90, "0.99", "USD")
+    records.save(store, key, SID, NOW + 120, log)
+    assert history(store)[0]["events"]["matched_opened"] == 1
+    assert ops.audit(store)["provider_checked_replies_opened"] == 1
+    for pid, sid, time in [
+        (PLACE, SID[-10:], NOW + 130),
+        (PLACE, "CA" + "a" * 32, NOW + 130),
+        ("different", SID, NOW + 130),
+        (PLACE, SID, NOW + TTL),
+    ]:
+        with pytest.raises(ValueError):
+            ops.withdraw_reply(store, pid, sid, time)
+    ops.withdraw_reply(store, PLACE, SID, NOW + 150)
+    ops.withdraw_reply(store, PLACE, SID, NOW + 153)
+    assert live.post(topic + "seen", json={}).status_code == 409
+    assert live.post(topic + "helped", json={}).status_code == 409
+    # Late provider checks must neither disclose nor re-credit discarded wording.
+    records.save(store, key, SID, NOW + 180, log)
+    r = live.get("/api/requests").json()[0]
+    assert r["status"] == "withdrawn" and r["withdrawn_at"] == NOW + 150 and not r["seen"]
+    assert "role" not in r and "feedback" not in r
+    assert all(set(q) == {"question", "topic"} for q in r["questions"])
+    with store.db() as c:
+        payload = store.unpack(c.execute("SELECT * FROM requests WHERE id=?", (key,)).fetchone())
+        assert "fixture keyword" not in json.dumps(payload)
+        assert payload["was_opened"]
+    assert ops.audit(store)["provider_checked_replies_opened"] == 0
+    events = history(store)[0]["events"]
+    # The stored credit is reversed. This leaves a historical display without a
+    # valid matched reply, so the comparison rates become unavailable.
+    with store.db() as c:
+        credits = dict(c.execute("SELECT kind,sum(n) FROM events WHERE code=? GROUP BY kind", (code,)))
+        assert credits["matched_opened"] == credits["matched_complete"] == 0
+    assert events["matched_opened"] is events["matched_complete"] is None and events["withdrawn"] == 1
+    record = insights(history(store), NOW + 185)["reels"][0]
+    assert record["withdrawn_reply"] is True
+    assert record["opt_in"]["delivered"] is None and record["helpful_share_of_ratings"] is None
+    assert live.post(topic + "acknowledge-withdrawal", json={}).is_success
+    assert live.get("/api/requests").json()[0]["seen"]
+    assert live.post(topic + "delete", json={}).is_success
+    with pytest.raises(ValueError):
+        ops.withdraw_reply(store, PLACE, SID, NOW + 210)

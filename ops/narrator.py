@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -28,6 +29,12 @@ HASHES = {
 VOICE = "af_heart"
 
 
+def pronunciation(phones):
+    # Kokoro's English tokens use Y for the diphthong in soy, oil and oyster.
+    # Passing two separate phones can turn "soy" into "sigh" in this voice.
+    return phones.replace("ɔɪ", "Y").replace("kwˈɑːsɑ̃s", "kɹəsˈɑnts").replace("kwˈɑːsɑ̃", "kɹəsˈɑnt")
+
+
 def speaker(directory):
     import onnxruntime as ort
     from kokoro_onnx import Kokoro
@@ -45,7 +52,7 @@ def speaker(directory):
 
     def render(text, speed):
         # This release uses float32 speed while older exported copies expect integers.
-        ph = model.tokenizer.phonemize(text, "en-us")
+        ph = pronunciation(model.tokenizer.phonemize(text, "en-us"))
         tokens = model.tokenizer.tokenize(ph)
         style = model.get_voice_style(VOICE)[len(tokens)]
         samples = session.run(
@@ -64,10 +71,11 @@ def speaker(directory):
 
 
 def voice_line(render, line, cache):
-    text = line.replace("Tablecall", "Table Call").replace("Pho ", "Fuh ").replace(" pho", " fuh")
+    text = re.sub(r"\b[Pp]ho\b", "Fuh", line.replace("Tablecall", "Table Call"))
     text = text.replace("Focaccia", "Fo kah cha").replace("focaccia", "fo kah cha")
     text = text.replace("’", "'").replace("Crème brûlée", "Crem broo lay").replace("crème brûlée", "crem broo lay")
-    key = hashlib.sha256(("v2" + VOICE + text).encode()).hexdigest()
+    bank = "v3" if re.search(r"oi|oy|croissant|\bpho\b", line, re.I) else "v2"
+    key = hashlib.sha256((bank + VOICE + text).encode()).hexdigest()
     ready = cache / (key + ".npy")
     if ready.exists():
         return np.load(ready, allow_pickle=False)

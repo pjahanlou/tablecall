@@ -439,6 +439,23 @@ def clarification(question, allergens):
         return "Ask how shared equipment is handled. The precautions are unclear."
     elif question["topic"] == "fryer" and not re.search(r"\b(fry\w*|fried|oil\w*|equipment|baskets?)\b", t):
         return "Check the fryer and oil separately with staff."
+    elif question["topic"].startswith("followup-"):
+        # A readback acknowledges wording only. Surface off-topic and generic
+        # replies, without turning a shared word into an ingredient conclusion.
+        filler = set(
+            "what where when which else there with from before after into does this that then your today "
+            "also same other list check have mine used using serve make about available someone anyone".split()
+        )
+
+        def words(text):
+            return {
+                s.removesuffix("s")
+                for s in re.findall(r"\b[a-z]{3,}\b", text.casefold())
+                if s not in filler and s not in {"are", "the", "you", "use", "can", "for", "our", "any", "how"}
+            }
+
+        if not words(t).intersection(words(question["question"])):
+            return "It’s unclear whether this reply covers the specific follow-up. Please ask staff directly."
     return None
 
 

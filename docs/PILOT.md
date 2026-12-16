@@ -47,3 +47,7 @@ Under those assumptions the fixed amount is $8.40/month and a representative con
 ## Decision to expand
 
 The business depends on willing restaurant coverage and useful answers more than rendering cost. Start with a small group of opt-in businesses. Compare staff-confirmed wording against independent staff review, check the number of diners receiving a usable answer before dinner, and track opt-outs and repeat requests. Investigate every potentially misleading transcription before increasing volume. Compare against simply using the free question guide. Test willingness to pay only after the service reliably removes work. There is no evidence yet of retention, acquisition cost, willingness to pay or a viable margin. Do not buy reach to compensate for an unavailable call service.
+
+### Corrected or withdrawn wording
+
+An operator can remove a specific reply after a verified business request. See [the withdrawal procedure](RESTAURANTS.md). A historical opening stays a historical event. The app reverses the matching phone-log credit and records the withdrawal once. It excludes the affected Reel’s receipt outcomes from comparisons, ratings and diagnosis. A disputed provider record has a similar exclusion. Neither event erases measured platform reach. Inspect the private audit to distinguish a withdrawn reply, a disputed log and an unanswered attempt.

@@ -46,7 +46,7 @@ def checkpoints(row, now):
         reach = meta.get("reach")
         if watch is None or (reach or 0) < (100 if name == "day" else 30):
             continue
-        totals = {} if row.get("log_conflict") else sample.get("events") or {}
+        totals = {} if row.get("log_conflict") or row.get("withdrawn_reply") else sample.get("events") or {}
         matched = (
             totals.get("matched_complete") if totals.get("matched_opened") == totals.get("delivered") else None
         )
@@ -67,6 +67,21 @@ def summarize(row, now):
     plan = row["plan"]
     launched = row.get("published")
     events = row.get("events") if launched else None
+    if events and (row.get("log_conflict") or row.get("withdrawn_reply")):
+        events = {
+            **events,
+            **{
+                k: None
+                for k in (
+                    "delivered",
+                    "complete_opened",
+                    "matched_opened",
+                    "matched_complete",
+                    "helped",
+                    "missing",
+                )
+            },
+        }
     ratings = (events or {}).get("helped"), (events or {}).get("missing")
     matched = (
         events.get("matched_complete")
@@ -80,6 +95,7 @@ def summarize(row, now):
         "day": row["day"],
         "published": launched,
         "hook": plan["hook"],
+        "story": plan.get("story"),
         "action": plan.get("action", "build"),
         "style": plan["style"],
         "format": plan["format"],
@@ -101,6 +117,7 @@ def summarize(row, now):
         "saves_per_reach": ratio(meta.get("saved"), meta.get("reach")),
         "shares_per_reach": ratio(meta.get("shares"), meta.get("reach")),
         "call_log_conflict": bool(row.get("log_conflict")) if launched else None,
+        "withdrawn_reply": bool(row.get("withdrawn_reply")) if launched else None,
         "comparisons": windows,
         "mature": windows["day"] is not None,
     }
@@ -112,6 +129,8 @@ def diagnose(summaries, now):
         r
         for r in summaries
         if r["state"] == "published"
+        and not r.get("withdrawn_reply")
+        and not r.get("call_log_conflict")
         and r["published"]
         and 0 <= now - r["published"] <= 7 * 86400
         and r["opt_in"] is not None

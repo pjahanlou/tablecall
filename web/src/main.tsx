@@ -29,6 +29,7 @@ import {
   picture,
   logo,
   Data,
+  ExampleKey,
   Place,
   Receipt,
   Shortlist,
@@ -103,6 +104,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [offlineGuide, setOfflineGuide] = useState(false);
   const [shortlist, setShortlist] = useState<Shortlist>();
+  const [example, setExample] = useState<ExampleKey>();
   const input = useRef<HTMLInputElement>(null),
     dialog = useRef<HTMLDialogElement>(null);
   const live = receipts.some(active);
@@ -116,14 +118,25 @@ function App() {
   const unseen = (r: Receipt) =>
     !r.seen && !active(r) && r.status !== "cancelled";
   const updated = receipts.some(unseen);
+  const withdrawal = receipts.some(
+    (r) => unseen(r) && r.status === "withdrawn",
+  );
+  const requestOrder = useRef(0);
+  const applied = useRef(0);
   async function refresh() {
+    const seq = ++requestOrder.current;
     try {
       const r = await api<Receipt[]>("requests");
+      if (applied.current >= seq) return;
+      applied.current = seq;
       setReceipts(r);
       setOffline(false);
       return r;
     } catch {
-      setOffline(true);
+      if (seq > applied.current) {
+        applied.current = seq;
+        setOffline(true);
+      }
     }
   }
   async function load() {
@@ -141,6 +154,7 @@ function App() {
       if (!guide) await refresh();
     } catch (e) {
       setError(message(e));
+      if (!guide) setOffline(true);
     }
   }
   useEffect(() => {
@@ -166,7 +180,11 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
   useEffect(() => {
-    if (!live && !offline && !checkingLog) return;
+    if (
+      guide ||
+      (!live && !offline && !checkingLog && panel?.name !== "result")
+    )
+      return;
     const timer = setInterval(
       () => {
         if (!document.hidden) void refresh();
@@ -174,21 +192,29 @@ function App() {
       offline || !live ? 10000 : 4000,
     );
     return () => clearInterval(timer);
-  }, [live, offline, checkingLog]);
+  }, [live, offline, checkingLog, panel?.name]);
   useEffect(() => {
     if (guide) return;
     const resume = () => {
       if (!document.hidden) void load();
     };
+    const disconnected = () => {
+      applied.current = ++requestOrder.current;
+      setOffline(true);
+    };
     const restored = (event: PageTransitionEvent) => {
       if (event.persisted) resume();
     };
     document.addEventListener("visibilitychange", resume);
+    window.addEventListener("offline", disconnected);
+    window.addEventListener("online", resume);
     window.addEventListener("pageshow", restored);
     const timer = window.setInterval(resume, 60000);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("offline", disconnected);
+      window.removeEventListener("online", resume);
       window.removeEventListener("pageshow", restored);
     };
   }, []);
@@ -314,7 +340,10 @@ function App() {
         <section className="directory" aria-label="Restaurant directory">
           {updated && !panel && (
             <button className="inbox" onClick={showRequests}>
-              <ReceiptText size={19} /> A call update is ready
+              <ReceiptText size={19} />{" "}
+              {withdrawal
+                ? "Reply withdrawn · Check before ordering"
+                : "A call update is ready"}
               <ChevronRight size={19} />
             </button>
           )}
@@ -556,10 +585,13 @@ function App() {
                 data.places.find((p) => p.id === panel.place.id) ?? panel.place
               }
               allergens={data.allergens}
+              examples={data.examples}
+              example={example}
               shortlist={shortlist}
               reuse={setShortlist}
               code={reel}
               onSuccess={(r) => {
+                applied.current = ++requestOrder.current;
                 setReceipts((list) => [
                   r,
                   ...list.filter((old) => old.id !== r.id),
@@ -802,11 +834,16 @@ function App() {
           {panel?.name === "reel" && (
             <Reel
               code={reel}
-              done={(v) => {
+              done={(v, hint) => {
                 setReel(v);
+                setExample(hint);
                 close();
                 announce(
-                  v ? "Thanks for supporting Tablecall!" : "Code cleared.",
+                  hint
+                    ? "Choose a restaurant to try these questions."
+                    : v
+                      ? "Thanks for supporting Tablecall!"
+                      : "Code cleared.",
                 );
               }}
               skip={close}
@@ -845,7 +882,7 @@ function Reel({
   skip,
 }: {
   code: string;
-  done: (s: string) => void;
+  done: (s: string, example?: ExampleKey) => void;
   skip: () => void;
 }) {
   const [value, set] = useState(code || path.split("/")[2] || ""),
@@ -868,8 +905,11 @@ function Reel({
         }
         wait(true);
         try {
-          await api("reel/" + encodeURIComponent(clean), {});
-          done(clean);
+          const result = await api<{ example?: ExampleKey | null }>(
+            "reel/" + encodeURIComponent(clean),
+            {},
+          );
+          done(clean, result.example ?? undefined);
         } catch (e) {
           error(message(e));
           wait(false);

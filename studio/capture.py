@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 from tablecall.store import ROOT
 
-from .library import IDS, SUBJECTS
+from .library import IDS, SUBJECTS, allergy_screen, stories
 
 
 def capture():
@@ -47,7 +47,10 @@ def capture():
                   const field=el.closest("fieldset").getBoundingClientRect(),rect=el.getBoundingClientRect()
                   return [((rect.x-field.x)+rect.width/2)/field.width,((rect.y-field.y)+rect.height/2)/field.height]
                 }"""
-                for code, subject in zip(IDS, SUBJECTS, strict=True):
+                captures = dict(zip(IDS, SUBJECTS, strict=True))
+                for i, edition, subject in stories():
+                    captures.setdefault(allergy_screen(i, edition), subject)
+                for code, subject in captures.items():
                     if p.locator("dialog[open]").count():
                         p.keyboard.press("Escape")
                     p.locator("button.restaurant").first.click()
@@ -65,6 +68,9 @@ def capture():
                         p.locator("dialog fieldset").first.locator(".text").click()
                     else:
                         p.get_by_text(subject.avoid, exact=True).click()
+                    if code not in IDS:
+                        p.locator("fieldset").first.screenshot(path=out / f"{code}-allergy.png")
+                        continue
                     p.get_by_text("Dish or ingredient", exact=True).click()
                     p.fill("#dish", subject.food.lower())
                     geometry[code]["text"] = p.locator("#dish").evaluate("""el=>{

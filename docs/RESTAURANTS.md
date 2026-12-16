@@ -49,3 +49,17 @@ Any handoff to another staff member needs their own consent. On a detected hando
 Check the private call record against the provider account, business line, agreed window, speech consent, question list, staff role, readback times, unresolved details and first result-open time. Request permission for any additional evidence. A provider record cannot establish what the kitchen actually does. Ask the willing partner to review the wording for accuracy. Stop and investigate every material transcription error before expanding.
 
 Call reference matching uses the last ten characters only as a human lookup aid. Reconciliation uses the full ID and compares caller, destination and account. A provider-checked opened reply requires a completed call, positive duration, staff opt-in, at least one confirmed readback and a first display. This can still be a partial result. Missing prices remain unpriced until billing information is available.
+
+## A staff member needs to withdraw a reply
+
+A report of incorrect wording or a changed recipe needs prompt human review. Check the person’s authority on the independently verified business channel. Use the agreed time, business line, location and full provider call record to identify the affected interaction. Don’t rely on a short reference alone. Suspend the partner for an incident.
+
+After verification, an operator on the private service can withdraw a single retained reply. This is irreversible. The command asks for the **full** call ID in a private prompt. Never send it in chat or include it on a command line.
+
+~~~sh
+python -m tablecall.ops withdraw-reply --place "$PLACE_ID" --verified-business-request
+~~~
+
+The command removes the stored answers, role and rating from the active receipt, keeps the original questions and flags a new notice in My requests. It cannot write new staff wording. The diner can acknowledge or delete the notice. A late call record, view or rating cannot restore the prior response. The original seven-day deadline stays in place.
+
+This is separate from stopping future calls. There is no email, text or push alert. A diner using the app sees the notice on a successful refresh. The app hides confirmed replies on detected connection loss. Previously read wording, screenshots and service-provider records cannot be recalled. Check what the diner can see and use any separately authorized incident channel. Always confirm with staff when ordering.

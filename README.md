@@ -18,7 +18,13 @@ The guide build and browser tests require Chromium. Set CHROMIUM to its executab
 
 The public guide supports Add to Home Screen on compatible browsers. Open **How it works** and look for **Ready offline** after the first visit. Reopen the canonical guide URL in that browser to prepare questions without a connection. Offline access lasts until browser storage is cleared or evicted. External maps and sources need a connection. Only release files with matching SHA-256 hashes are precached. The worker ignores private routes, query strings and generated questions. Close all guide tabs to allow a new worker to replace an old one. The diner service never registers this worker.
 
-For a release check, run `python -m ops.check_guide` with the development environment activated after building the guide. This serves the local guide over loopback, shuts down the server and reloads in an offline Chromium session. It opens all 100 listings at mobile widths, checks each address and permit, and compares 400 questions against both the server templates and staff cards. Add `--out /tmp/directory-checks.json` to create a new report. The test rotates examples across the 40 allergen choices. It does not place calls or access real customer data.
+For a release check, run `python -m ops.check_guide` with the development environment activated after building the guide. This serves the local guide over loopback, shuts down the server and reloads in an offline Chromium session. It opens all 100 listings at mobile widths, checks each address and permit, and compares 400 questions against both the server templates and staff cards. Add `--out /tmp/directory-checks.json` to create a new report. The test rotates examples across the 40 allergen choices. An additional 108 paths check every pair of follow-up questions and the corresponding staff cards. It does not place calls or access real customer data.
+
+### Follow-up questions
+
+Choose an allergy, switch to **Dish or ingredient** and open **Try a dish with follow-up questions**. For example, choose peanuts and tacos to ask about the salsa and what shares the blender. The library covers 108 pairs across 27 dishes and 18 allergy choices. Each dish is an example independent of any restaurant's menu. You can type another item or use whole-kitchen questions. A maximum of four questions applies to the complete list.
+
+Dish prompts must match both the item and an allergy the diner chose. The ingredients question comes first to put the follow-ups in context. Editing the dish or allergies or switching to the whole kitchen clears the follow-ups. They never carry to another restaurant. In the call service, a menu term needs the restaurant's separate approval. Arbitrary speech from a visitor or a marketing campaign is never sent to the phone line.
 
 ## Directory provenance
 

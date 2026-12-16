@@ -28,12 +28,15 @@ def check():
 
     frames = scripts = 0
     with patch.object(typeset, "label", tracked), patch.object(film, "label", tracked):
-        for subject, style, fmt in itertools.product(range(len(library.SUBJECTS)), library.HOOKS, library.FORMATS):
+        for (subject, edition, s), style, fmt in itertools.product(
+            library.stories(), library.HOOKS, library.FORMATS
+        ):
             p = dict(
                 subject=subject,
+                edition=edition,
                 format=fmt,
                 style=style,
-                hook=library.hook_for(library.SUBJECTS[subject], style),
+                hook=library.hook_for(s, style),
                 code=library.key_code("2026-12-16", 0, subject),
                 seconds=18,
                 version=3,

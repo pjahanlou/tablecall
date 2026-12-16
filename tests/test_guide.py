@@ -225,3 +225,74 @@ def test_public_guide_offline_without_private_storage(url):
         assert "unlisted private" not in p.evaluate("JSON.stringify(localStorage)+JSON.stringify(sessionStorage)")
         assert not p.locator("img").first.evaluate("el=>el.naturalWidth===0")
         b.close()
+
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1440])
+def test_choose_followups_privately_and_clear_old_context(url, width):
+    from pathlib import Path
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
+        page = browser.new_page(
+            viewport={"width": width, "height": 844},
+            permissions=["clipboard-read", "clipboard-write"],
+            reduced_motion="reduce",
+        )
+        page.set_default_timeout(5600)
+        page.goto(url, wait_until="networkidle")
+        external = []
+        page.on(
+            "request",
+            lambda r: (
+                external.append(r.url) if "?" in r.url or "/api/" in r.url or not r.url.startswith(url) else None
+            ),
+        )
+        page.context.set_offline(True)
+        page.locator("button.restaurant").first.click()
+        page.get_by_role("button", name="Peanuts", exact=True).click()
+        page.get_by_text("Dish or ingredient", exact=True).click()
+        page.fill("#dish", "Tacos")
+        assert page.locator(".followups input").count() == 2
+        assert page.locator(".followups input:checked").count() == 0
+        page.get_by_label("Changes the kitchen can make").uncheck()
+        page.locator(".followups input").first.check()
+        page.locator(".followups input").last.check()
+        assert page.get_by_label("Ingredients & hidden sources").is_disabled()
+        assert page.get_by_label("Shared fryers & cooking oil").is_disabled()
+        assert page.locator("dialog").evaluate("e=>e.scrollWidth<=e.clientWidth")
+        if width == 390:
+            axe(page)
+        folder = os.getenv("SCREENSHOTS")
+        if folder:
+            page.locator(".followups").evaluate("e=>e.scrollIntoView({block:'center'})")
+            page.screenshot(path=Path(folder) / f"followup-{width}.png")
+        page.get_by_text("Review questions", exact=True).click()
+        page.get_by_text("Copy questions", exact=True).click()
+        page.get_by_text("Copied", exact=True).wait_for()
+        rendered = page.locator(".question p").all_inner_texts()
+        assert len(rendered) == 4 and "salsa" in rendered[1] and "blender" in rendered[2]
+        clipboard = page.evaluate("navigator.clipboard.readText()")
+        assert all(q in clipboard for q in rendered)
+        page.get_by_text("Show questions to staff", exact=True).click()
+        assert page.locator(".staffcard li").all_inner_texts() == rendered
+        if folder:
+            page.screenshot(path=Path(folder) / f"staff-{width}.png")
+        page.get_by_text("Back to questions").click()
+        page.get_by_text("Edit choices").click()
+        page.fill("#dish", "cookies")
+        assert page.locator(".followups input:checked").count() == 0
+        page.locator(".followups input").first.check()
+        page.get_by_role("button", name="Peanuts", exact=True).click()
+        assert not page.locator(".followups").count()
+        assert page.get_by_label("Ingredients & hidden sources").is_enabled()
+        page.get_by_role("button", name="Peanuts", exact=True).click()
+        page.locator(".followups input").first.check()
+        page.get_by_text("Whole kitchen", exact=True).click()
+        assert not page.locator(".followups").count()
+        page.get_by_text("Review questions", exact=True).click()
+        assert (
+            page.locator(".question").count() == 2 and "peanut butter" not in page.locator("dialog").inner_text()
+        )
+        assert not external
+        assert page.evaluate("JSON.stringify([localStorage,sessionStorage])") == "[{},{}]"
+        browser.close()

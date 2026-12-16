@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import calls, partners, records
+from .followups import EXAMPLES, published_example
 from .questions import Approval, Preview, Selection, eligible, questions, window
 from .store import ALLERGENS, DONE, PLACES, ROOT, TTL, Store, count
 
@@ -65,6 +66,7 @@ def public_result(store, row):
         "provider_checked",
         "provider_seconds",
         "provider_disputed",
+        "withdrawn_at",
         "feedback",
     )
     result = {k: p[k] for k in fields if k in p}
@@ -72,7 +74,7 @@ def public_result(store, row):
         result.pop("role", None)
         result.pop("consent", None)
     result.update({k: row[k] for k in ("id", "place", "status", "created", "due", "changed")})
-    if disputed:
+    if disputed and row["status"] != "withdrawn":
         result["status"] = "failed"
     result["expires"] = row["created"] + TTL
     result["seen"] = bool(row["accessed"])
@@ -264,7 +266,7 @@ def create_app(store=None, run_worker=True):
                     )
                 )
         places.sort(key=lambda p: not p["available"])
-        return dict(places=places, allergens=ALLERGENS)
+        return dict(places=places, allergens=ALLERGENS, examples=EXAMPLES)
 
     def attributed(c, code, owner):
         if not code:
@@ -387,7 +389,12 @@ def create_app(store=None, run_worker=True):
                     payload["feedback"] = action
                     c.execute("UPDATE requests SET payload=? WHERE id=?", (store.pack(payload), key))
                     count(c, row["campaign"], action)
+            elif action == "acknowledge-withdrawal":
+                checked(row["status"] == "withdrawn", "No withdrawal to acknowledge.", 409)
+                c.execute("UPDATE requests SET accessed=coalesce(accessed,?) WHERE id=?", (current(), key))
             elif action == "seen":
+                # A late view of an older copy must never clear a new withdrawal alert.
+                checked(row["status"] != "withdrawn", "This reply was withdrawn. Refresh for details.", 409)
                 if row["status"] in DONE and not row["accessed"]:
                     c.execute("UPDATE requests SET accessed=? WHERE id=?", (current(), key))
                     payload = store.unpack(row)
@@ -406,15 +413,17 @@ def create_app(store=None, run_worker=True):
         owner = visitor(store, request)
         checked(store.limit("reel" + owner, 30, 3600), "Please try later.", 429)
         with store.db() as c:
-            checked(
-                c.execute("SELECT 1 FROM campaigns WHERE code=? AND published IS NOT NULL", (code,)).fetchone(),
-                "Check the code on the Reel.",
-                404,
-            )
+            row = c.execute(
+                """SELECT plan FROM campaigns WHERE code=? AND state='published'
+                   AND published IS NOT NULL AND permalink IS NOT NULL""",
+                (code,),
+            ).fetchone()
+            checked(row, "Check the code on the Reel.", 404)
+            example = published_example(json.loads(row["plan"]))
         if store.limit("visit" + code + owner, 1, 86400):
             with store.db(True) as c:
                 count(c, code, "visit")
-        return {"ok": True}
+        return {"ok": True, "example": example}
 
     @app.get("/api/reels")
     def public_reels():

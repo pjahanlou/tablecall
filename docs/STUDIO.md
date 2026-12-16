@@ -1,12 +1,12 @@
 # Creative operations
 
-Tablecall Studio makes short, illustrated question guides. They do not feature diners, staff or customer testimonials. It uses an editorial library of 27 food situations and four opening styles. It pairs one product walkthrough with two different treatments each day. A photo-led explainer, a printed ticket and an illustrated place setting rotate through those positions. The last uses a ceramic plate, moving tableware, an inspection ring and a mallet score. The food illustrations are generated. Product images come from a clean browser session using the real question builder. No staff replies or diner records are used as creative inputs.
+Tablecall Studio makes short, illustrated question guides. They do not feature diners, staff or customer testimonials. It uses an editorial library of 27 foods, four distinct question pairs per food, and four opening styles. Each pair covers a different allergy for that dish. It pairs one product walkthrough with two different treatments each day. A photo-led explainer, a printed ticket, an illustrated place setting and an animated pantry tin rotate through those positions. The tin reveals an ingredient to ask about. It makes no claim about a recipe. The food illustrations are generated. Product images come from a clean browser session using the real question builder. No staff replies or diner records are used as creative inputs.
 
 ## Daily production
 
-Each Pacific day gets three slots. The planner avoids the last seven days of subjects, favors new wording and layouts, and records the evidence behind any change. It can retest the two openings with the largest observed gap in different formats and try a different closing line in the remaining slot. Each script uses six three-second scenes. The score is synthesized from the campaign identifier and visual treatment. A local collection of 197 synthetic narration cues, generated in advance, keeps the daily worker small. Daily renders need no model download or paid voiceover service.
+Each Pacific day gets three slots. The planner avoids the last seven days of subjects, favors new wording and layouts, and records the evidence behind any change. It can retest the two openings with the largest observed gap in different formats and try a different closing line in the remaining slot. Each script uses six three-second scenes. The score is synthesized from the campaign identifier and visual treatment. A local collection of 764 synthetic narration cues, generated in advance, keeps the daily worker small. Daily renders need no model download or paid voiceover service.
 
-The library is finite. A check of opening variety does not measure repeat viewing, comprehension or demand. Refresh scripts when wording starts repeating, a product screen changes, or actual aggregate results suggest an unmet need. Keep contact details, medical histories and private quotes out of all art, copy and prompts. A diner’s consent to a call never includes permission to use it for marketing.
+On a fresh volume the calendar rotates 108 kitchen question pairs over the first 36 days. Food images can return on day 10 with new questions. The 432 openings depend on the available pair and approach. Use `python -m ops.check_calendar` for a 180-day planning check with no publishing or analytics. This is a forecast only. A check of opening variety does not measure repeat viewing, comprehension or demand. Refresh scripts when wording starts repeating, a product screen changes, or actual aggregate results suggest an unmet need. Keep contact details, medical histories and private quotes out of all art, copy and prompts. A diner’s consent to a call never includes permission to use it for marketing.
 
 Use `python -m studio draft` to render today on a test volume. Use `python -m studio report` for the available evidence. Neither command publishes. Avoid generating future days on a live volume as plans are committed at creation and would miss later evidence. See [operations](OPERATIONS.md) for account, switches, service, verification and recovery.
 
@@ -33,10 +33,10 @@ Review the changed lines by listening to the mix, especially food names, negativ
 
 ## Checking the whole rotation
 
-Run the following with the production image on Linux. Use a fresh disposable container with no mounts or secret values. The check refuses an existing data directory and requires isolated networking. It uses a single logical CPU and produces nine consecutive batches, one for each date on a fixed test calendar. It validates each movie and probes the local health and directory endpoints during production.
+Run the following with the production image on Linux. Use a fresh disposable container with no mounts or secret values. The check refuses an existing data directory and requires isolated networking. It uses a single logical CPU and a fixed test calendar. The default produces nine batches. The full check below produces 36 batches and requires 108 unique scripts. It validates each movie and probes the local health and directory endpoints during production.
 
 ~~~sh
-docker run --rm --network none -e CALLS_ENABLED=no -e PUBLISH_ENABLED=no -e STUDIO_ENABLED=no tablecall:local python -m ops.check_rotation > rotation.json
+docker run --rm --network none -e CALLS_ENABLED=no -e PUBLISH_ENABLED=no -e STUDIO_ENABLED=no tablecall:local python -m ops.check_rotation --full-library > rotation.json
 ~~~
 
 This check measures rendering and serving together. Health and latency numbers belong to the test machine. RSS is a sample of process memory that can double-count shared pages or miss spikes. Verify the memory limit on the intended host. Daily scheduling, publishing, user activity, speech and Instagram Insights each need their own verification.
@@ -50,6 +50,8 @@ Studio keeps the latest totals and also saves aggregate outcomes with each platf
 ## Private review and evidence
 
 After rendering a day, run `python -m studio.export --day YYYY-MM-DD --out "$NEW_REVIEW_FOLDER"` on the service volume. Choose a new path outside the public directory. This validates three unique checksums, decodes every frame and packages the clips, covers at one second, English WebVTT cues, captions, rationales and technical properties. Use same-day output for publication. Treat an uncertain provider outcome as unresolved.
+
+When a viewer voluntarily enters a published code, the service can offer a matching example. It does not apply allergies without a second action. Unpublished plans and mismatched copy never become a suggested form. A selected example is editable and still subject to restaurant permission and the exact menu list.
 
 The illustrated edition includes original line drawings for both questions in each story. It keeps real screenshots and treats food as editorial illustration. The 18-second narration comes from the approved cue library. Uploaded videos already include visible question text. The WebVTT files are separate review aids.
 

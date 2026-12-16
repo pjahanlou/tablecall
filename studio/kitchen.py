@@ -7,6 +7,8 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw
 
+from .angles import ANGLES
+
 INK = "#30221a"
 MILK = "#fffbec"
 GOLD = "#ffca48"
@@ -155,15 +157,24 @@ class Draw:
         )
         self.line((x - 30, y - 25), (x, y), (x + 31, y - 30), w=4)
 
-    def jar(self):
+    def jar(self, generic=False):
         self.rect(68, 56, 228, 222, 31, RED)
         self.rect(62, 30, 234, 75, 11, MILK)
         for x in range(87, 225, 21):
             self.line((x, 44), (x, 60), w=4)
         self.rect(68, 100, 228, 195, 8, MILK)
-        self.oval(148, 155, 39, 31, RED)
-        self.line((129, 151), (128, 162), ink=PINK, w=8)
-        self.line((130, 122), (150, 132), (168, 121), ink=LEAF, w=10)
+        if generic:
+            # No illustrated ingredient should settle an unanswered question.
+            self.line(
+                *[(148 + 20 * math.cos(t * 0.12), 135 + 16 * math.sin(t * 0.12)) for t in range(26, 62)],
+                (148, 156),
+                w=10,
+            )
+            self.oval(148, 174, 7, 7, INK)
+        else:
+            self.oval(148, 155, 39, 31, RED)
+            self.line((129, 151), (128, 162), ink=PINK, w=8)
+            self.line((130, 122), (150, 132), (168, 121), ink=LEAF, w=10)
         self.spark(247, 139, 17)
         self.spark(46, 99, 12, MINT)
 
@@ -328,16 +339,103 @@ class Draw:
         self.spark(244, 43, 16)
         self.spark(67, 42, 13, MINT)
 
+    def packet(self):
+        # A folded pouch. Follow the print as a reading glass passes over the label.
+        self.blob(
+            (53, 16), (212, 16), (201, 48), (214, 202), (204, 218), (58, 218), (47, 200), (60, 48), fill=MINT
+        )
+        self.line((60, 44), (201, 44))
+        self.rect(74, 69, 187, 181, 10, MILK, 5)
+        for j, end in enumerate((167, 151, 163, 145, 166)):
+            self.line((93, 88 + 18 * j), (end, 88 + 18 * j), w=4)
+        x = 155 + 22 * math.sin(3 * self.t)
+        self.line((x + 30, 150), (x + 78, 195), w=26)
+        self.line((x + 30, 150), (x + 78, 195), ink=RED, w=14)
+        self.oval(x, 115, 52, 52, WATER)
+        for j, dx in enumerate((20, 29, 24)):
+            self.line((x - 26, 98 + 17 * j), (x + dx, 98 + 17 * j), w=6)
+        self.spark(234, 57)
+
+    def tongs(self):
+        gap = 41 + 27 * math.cos(self.t * 5)
+        for side in (-1, 1):
+            x = 150 + side * gap
+            self.line((150, 192), (x, 64), w=25)
+            self.line((150, 192), (x, 64), ink=WATER, w=13)
+            self.oval(x, 59, 31, 43, RED)
+            for j in (-10, 0, 10):
+                self.line((x + j, 42), (x + j, 71), ink=MILK, w=4)
+        self.oval(150, 192, 26, 26, GOLD)
+        self.oval(150, 192, 10, 10, MILK, w=4)
+        self.spark(47, 115, 15)
+        self.spark(225, 151, 11, MINT)
+
+    def grill(self):
+        for offset in (0, 151):
+            self.rect(57 + offset, 169, 90 + offset, 207, 8, RED)
+        self.rect(17, 127, 282, 183, 17, STEEL)
+        self.blob((20, 127), (58, 67), (243, 67), (280, 127), fill=WATER)
+        for i in range(9):
+            self.line((47 + i * 26, 116), (75 + i * 19, 79), w=7)
+        for x in (92, 150, 208):
+            self.oval(x, 155, 13, 13, GOLD)
+            self.line((x, 154), (x + 2, 147), w=4)
+        self.steam(54)
+        self.spark(250, 42)
+
+    def brush(self):
+        dx = 14 * math.sin(self.t * 4)
+        self.rect(128 + dx, 16, 172 + dx, 129, 18, RED)
+        self.oval(150 + dx, 40, 6, 6, GOLD, 4)
+        self.blob((82 + dx, 121), (218 + dx, 121), (218 - dx, 207), (82 - dx, 207), fill=GOLD)
+        for i in range(1, 7):
+            self.line((82 + 19 * i - dx, 205), (82 + 19 * i + dx, 128), w=4)
+        self.rect(75 + dx, 102, 225 + dx, 141, 10, WATER)
+        self.spark(60, 84, 14)
+        self.spark(230, 52, 18, MINT)
+
+    def wheel(self):
+        x = 111 + 26 * math.sin(self.t * 3.1)
+        self.oval(x, 139, 80, 80, WATER)
+        self.oval(x, 139, 66, 66, STEEL, w=4)
+        for j in range(5):
+            a = j * 2 * math.pi / 5 + x / 63
+            self.oval(x + 45 * math.cos(a), 139 + 45 * math.sin(a), 7, 7, MILK, w=4)
+        for w, ink in ((29, INK), (17, GOLD)):
+            self.line((x, 139), (x + 98, 56), w=w, ink=ink)
+        self.oval(x, 139, 15, 15, GOLD, w=5)
+        self.line((x + 39, 47), (x + 93, 107), w=14)
+        for w, ink in ((42, INK), (30, RED)):
+            self.line((x + 80, 72), (x + 125, 33), w=w, ink=ink)
+        self.spark(x - 30, 31)
+        self.spark(x + 110, 164, 12, MINT)
+
+    def whisk(self):
+        dx = 25 * math.sin(self.t * 4)
+        self.oval(146, 150, 113, 44, WATER)
+        self.oval(146, 150, 101, 31, GOLD, w=4)
+        for width in (39, 22, 7):
+            self.line(
+                *[(143 + dx + width * math.sin(k / 10), 118 + 44 * math.cos(k / 10)) for k in range(65)], w=5
+            )
+        for w, ink in ((31, INK), (19, RED)):
+            self.line((143 + dx, 81), (171 + dx, 26), w=w, ink=ink)
+        self.blob((33, 151), (94, 169), (194, 169), (259, 151), (210, 213), (83, 213), fill=MINT)
+        self.spark(73, 72)
+        self.spark(238, 87, 12)
+
 
 # Per scene this small cache saves redrawing every turn of a repeated loop.
 @lru_cache(maxsize=24)
-def icon(subject, which, size, phase):
-    kind = GUIDES[subject][which]
+def icon(subject, which, size, phase, edition=0):
+    kind = ANGLES[subject][edition - 1].drawings[which] if edition else GUIDES[subject][which]
     d = Draw(phase / 24)
     if kind in ("sauce", "bowl"):
         d.sauce(kind == "bowl")
     elif kind in ("pot", "pan"):
         d.pot(kind == "pan")
+    elif kind == "jar" and edition:
+        d.jar(generic=True)
     else:
         getattr(d, kind)()
     return d.img.resize((size, round(size * 0.8)), Image.Resampling.LANCZOS)

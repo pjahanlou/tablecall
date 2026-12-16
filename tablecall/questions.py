@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .followups import matches
 from .store import ALLERGENS, DAY, PLACES, SF, TOPICS
 
 
@@ -22,7 +23,7 @@ class Selection(BaseModel):
     def valid(self):
         if self.place not in PLACES:
             raise ValueError("Place unavailable")
-        if not set(self.allergens) <= set(ALLERGENS) or not set(self.topics) <= set(TOPICS):
+        if not set(self.allergens) <= set(ALLERGENS) or not set(self.topics) <= set(TOPICS) | matches(self).keys():
             raise ValueError("Choose listed options")
         if len(set(self.allergens)) != len(self.allergens) or len(set(self.topics)) != len(self.topics):
             raise ValueError("Duplicate selections")
@@ -73,7 +74,13 @@ def questions(s):
             else f"Can you check package labels or supplier notes for {allergens}, including warnings about traces?"
         ),
     }
-    return [{"topic": t, "question": prompts[t]} for t in TOPICS if t in s.topics]
+    extras = matches(s)
+    # Always establish the approved dish and the complete allergy list before a follow-up.
+    return [
+        {"topic": t, "question": (prompts[t] if t in prompts else extras[t])}
+        for t in ("ingredients", *extras, *TOPICS[1:])
+        if t in s.topics
+    ]
 
 
 def window(r, now):

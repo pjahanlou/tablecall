@@ -1,14 +1,15 @@
 """Local operator tools. Never expose an unauthenticated way to set phone destinations."""
 
 import argparse
+import getpass
 import json
 import re
 import time
 from datetime import datetime
 
 from . import calls, partners
-from .records import reconcile, visible_reply
-from .store import DAY, PLACES, Store
+from .records import credit_log, reconcile, visible_reply
+from .store import DAY, PLACES, TTL, Store, count
 
 
 def approve(store, place, number, source, permission, dishes, start, end, days, valid_days=30):
@@ -45,6 +46,40 @@ def pause(store, place):
         calls.withdraw_active(store, c, place, now)
 
 
+def withdraw_reply(store, place, sid, now=None):
+    """Private operator action after verifying the business request out of band.
+
+    Require the complete provider ID, never a partial reference or the newest
+    result at a venue. Withdrawing a reply cannot author a replacement.
+    """
+    now = now or int(time.time())
+    if not re.fullmatch(r"CA[a-fA-F0-9]{32}", sid):
+        raise ValueError("Use the full provider call identifier")
+    with store.db(True) as c:
+        matches = []
+        for r in c.execute("SELECT * FROM requests WHERE place=? AND created>?", (place, now - TTL)):
+            p = store.unpack(r)
+            if p.get("sid") == sid:
+                matches.append((r, p))
+        if len(matches) != 1:
+            raise ValueError("No unique active receipt for this place and call")
+        r, p = matches[0]
+        if r["status"] == "withdrawn":
+            return
+        if r["status"] not in ("answered", "inconclusive") or not any(q.get("confirmed") for q in p["questions"]):
+            raise ValueError("No finished reply")
+        p["withdrawn_at"] = now
+        p["was_opened"] = bool(r["accessed"])
+        p.pop("feedback", None)
+        calls.discard_answers(p)
+        credit_log(c, r, p)
+        count(c, r["campaign"], "withdrawn")
+        c.execute(
+            "UPDATE requests SET status='withdrawn',accessed=NULL,payload=?,changed=? WHERE id=?",
+            (store.pack(p), now, r["id"]),
+        )
+
+
 def audit(store):
     with store.db() as c:
         registered = sum(
@@ -72,6 +107,8 @@ def audit(store):
                 provider_status=p.get("provider_status"),
                 provider_checked=p.get("provider_checked"),
                 provider_disputed=bool(p.get("provider_disputed")),
+                withdrawn_at=p.get("withdrawn_at"),
+                opened_before_withdrawal=p.get("was_opened"),
                 created=row["created"],
                 started=p.get("started"),
                 opted_in=p.get("consent"),
@@ -137,6 +174,11 @@ def main():
     confirm.add_argument("--permission", required=True)
     confirm.add_argument("--verified-business-consent", action="store_true", required=True)
     cmds.add_parser("stop").add_argument("place")
+    revoke = cmds.add_parser(
+        "withdraw-reply", help="Permanently remove one finished reply after business verification"
+    )
+    revoke.add_argument("--place", required=True)
+    revoke.add_argument("--verified-business-request", action="store_true", required=True)
     cmds.add_parser("audit").add_argument("--reconcile", action="store_true")
     args = vars(parser.parse_args())
     if args["command"] == "list":
@@ -160,6 +202,8 @@ def main():
         approve(store, **args)
     if cmd == "stop":
         pause(store, args["place"])
+    if cmd == "withdraw-reply":
+        withdraw_reply(store, args["place"], getpass.getpass("Full provider call ID (hidden) ").strip())
     if cmd == "audit" and args["reconcile"]:
         reconcile(store)
     print(json.dumps(audit(store), indent=2))

@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 
 from ops.guide_brand import render
+from tablecall.followups import EXAMPLES
 from tablecall.questions import questions
 from tablecall.store import ALLERGENS, PLACES, ROOT, TOPICS
 
@@ -14,6 +15,7 @@ def data():
     result = dict(
         places=[dict(id=k, **v, verified=None, available=None, dishes=[]) for k, v in PLACES.items()],
         allergens=ALLERGENS,
+        examples=EXAMPLES,
     )
     for scope in ["dish", "kitchen"]:
         result[scope] = questions(

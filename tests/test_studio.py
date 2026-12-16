@@ -35,12 +35,94 @@ def test_calendar():
             assert p["code"].upper() in p["caption"] and "guarantee" in p["caption"]
             rows.append(dict(day=day, code=p["code"], plan=p, state="ready"))
     assert len({r["code"] for r in rows}) == 360
-    assert {r["plan"]["format"] for r in rows} == {"field", "ticket", "screen", "counter"}
-    assert all(sum(r["plan"]["format"] == fmt for r in rows) >= 60 for fmt in ("field", "ticket", "counter"))
+    assert {r["plan"]["format"] for r in rows} == {"field", "ticket", "screen", "counter", "pantry"}
+    assert all(
+        sum(r["plan"]["format"] == fmt for r in rows) >= 60 for fmt in ("field", "ticket", "counter", "pantry")
+    )
     assert insights(rows)["suggestion"] is None
     assert all(
         r["opt_in"] is None and all(m is None for m in r["instagram"].values()) for r in insights(rows)["reels"]
     )
+
+
+def test_all_story_editions_fit_their_shot_narration_and_caption():
+    from studio.angles import ANGLES
+    from studio.film import positions
+    from studio.kitchen import icon
+    from studio.library import FORMATS, HOOKS, allergy_screen, hook_for, stories, story
+    from studio.narration import script
+    from tablecall.store import ALLERGENS
+
+    assert set(IDS) == set(ANGLES)
+    assert all(len(editions) == 3 for editions in ANGLES.values())
+    catalog = list(stories())
+    assert len(catalog) == len({(s.food, s.avoid) for _, _, s in catalog}) == 108
+    assert len({s.first for _, _, s in catalog}) == len({s.second for _, _, s in catalog}) == 108
+    assert len({hook_for(s, h) for _, _, s in catalog for h in HOOKS}) == 432
+    for i, edition, s in catalog:
+        assert s.avoid in ALLERGENS
+        assert s.first.endswith("?") and s.second.endswith("?")
+        key = allergy_screen(i, edition)
+        assert "chip" in positions()[key]
+        if key in IDS:
+            assert SUBJECTS[IDS.index(key)].avoid == s.avoid
+        else:
+            assert key == "select-" + s.avoid.lower().replace(" ", "-")
+        assert art(f"screens/{key}-allergy", 100)
+        for j in (0, 1):
+            assert icon(IDS[i], j, 80, 17, edition).size == (80, 64)
+        for fmt in FORMATS:
+            lines = script(dict(subject=i, edition=edition, hook=s.hook, format=fmt))
+            pos = 3 if fmt == "screen" else 2
+            assert lines[pos : pos + 2] == (s.first, s.second)
+    with pytest.raises(ValueError):
+        story(0, 4)
+
+
+def test_story_rotation_and_old_plans_across_the_retained_window():
+    from studio.library import story
+    from studio.narration import script
+
+    rows = []
+    for day_index in range(180):
+        day = (date.fromisoformat(DAY1) + timedelta(days=day_index)).isoformat()
+        batch = plan(day, rows[-270:])
+        for p in batch:
+            if day_index < 4:
+                # Existing approved plans keep the source, captions and opening they had at creation.
+                assert p.pop("edition") == 0
+                del p["round_offset"]
+                del p["story"]
+            s = story(p["subject"], p.get("edition", 0))
+            assert s.first in p["caption"] and s.second in p["caption"]
+            if day_index >= 4:
+                assert p["story"] == {"food": s.food, "allergy": s.avoid, "questions": [s.first, s.second]}
+            assert script(p)[0] == p["hook"] and p["evidence"] == []
+            rows.append(dict(day=day, code=p["code"], plan=p, state="ready"))
+        if (day_index + 1) % 9 == 0:
+            assert len({r["plan"]["subject"] for r in rows[-27:]}) == 27
+        if (day_index + 1) % 36 == 0:
+            assert len({(r["plan"]["subject"], r["plan"].get("edition", 0)) for r in rows[-108:]}) == 108
+    assert len({r["plan"]["hook"] for r in rows[:108]}) == 108
+    assert len({r["plan"]["hook"] for r in rows[:270]}) > 260
+
+
+def test_pantry_motion_has_an_audible_score_and_matching_questions(tmp_path):
+    import wave
+
+    from studio.library import story
+    from studio.narration import script
+    from studio.sound import make_score
+
+    s = story(0, 1)
+    p = dict(plan(DAY1, [])[0], format="pantry", edition=1, hook=s.hook)
+    assert script(p)[2:4] == (s.first, s.second)
+    for i in range(6):
+        assert frame(p, i * 3 + 0.02).tobytes() != frame(p, i * 3 + 1.4).tobytes()
+    wav = tmp_path / "tin.wav"
+    make_score(p, wav)
+    with wave.open(str(wav), "rb") as audio:
+        assert audio.getnframes() == 48000 * 18 and audio.getnchannels() == 2
 
 
 def test_assets_and_typesetting():

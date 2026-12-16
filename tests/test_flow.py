@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import sync_playwright
 
-from tablecall import calls
+from tablecall import calls, ops
 from tablecall.store import PLACES
-from tests.test_calls import NOW, PLACE, SITE, hook, turn
+from tests.test_calls import NOW, PLACE, SID, SITE, hook, turn
 from tests.test_calls import live as live
 
 
-@pytest.mark.parametrize("example", ["unanswered", "inconclusive", "feedback"])
+@pytest.mark.parametrize("example", ["unanswered", "inconclusive", "feedback", "withdrawn"])
 def test_end_to_end_browser(live, store, example, monkeypatch):
     monkeypatch.setitem(PLACES, PLACE, dict(PLACES[PLACE], name="Test kitchen", street="Test location"))
     with sync_playwright() as pw:
@@ -58,7 +58,7 @@ def test_end_to_end_browser(live, store, example, monkeypatch):
         calls.reserve(store, NOW)
         if example == "unanswered":
             hook(live, key, "status", CallStatus="no-answer")
-        elif example == "feedback":
+        elif example in ("feedback", "withdrawn"):
             hook(live, key, "start")
             hook(live, key, "turn-1", Digits="1")
             turn(live, key, 2, "test", "0.2")
@@ -73,7 +73,21 @@ def test_end_to_end_browser(live, store, example, monkeypatch):
             turn(live, key, 4, "", "0")
         p.get_by_text("No answer" if example == "unanswered" else "More to confirm", exact=True).wait_for()
         assert p.locator(".question").count() == 3
-        if example == "feedback":
+        if example == "withdrawn":
+            assert p.locator("blockquote").count() == 1
+            p.evaluate("window.dispatchEvent(new Event('offline'))")
+            p.get_by_role("button", name="Check for updates").wait_for()
+            assert not p.locator("blockquote").count()
+            ops.withdraw_reply(store, PLACE, SID, NOW + 75)
+            p.get_by_role("button", name="Check for updates").click()
+            p.get_by_text("Reply withdrawn", exact=True).wait_for()
+            assert "TEST_ONLY_PLACEHOLDER" not in p.locator("dialog").inner_text()
+            assert not p.locator(".feedback").count()
+            assert not live.get("/api/requests").json()[0]["seen"]
+            p.get_by_role("button", name="I’ve seen this update").click()
+            p.get_by_role("button", name="I’ve seen this update").wait_for(state="detached")
+            assert live.get("/api/requests").json()[0]["seen"]
+        elif example == "feedback":
             assert p.locator("blockquote").count() == 1
             p.get_by_role("button", name="Still missing details").click()
             p.get_by_text("Thanks for letting us know you still had questions.").wait_for()

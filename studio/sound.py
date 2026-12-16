@@ -15,9 +15,9 @@ def make_score(plan, path):
     seconds = plan["seconds"]
     seed = int(hashlib.sha256(plan["code"].encode()).hexdigest()[:8], 16)
     rng = np.random.default_rng(seed)
-    mode = ["field", "ticket", "screen", "counter"].index(plan["format"])
+    mode = ["field", "ticket", "screen", "counter", "pantry"].index(plan["format"])
     # All the cuts sit on three-second boundaries.
-    beat = [0.5, 0.6, 0.375, 0.75][mode]
+    beat = [0.5, 0.6, 0.375, 0.75, 3 / 7][mode]
     transpose = seed % 5 - 2
     out = np.zeros((int(seconds * RATE), 2), dtype=np.float32)
 
@@ -79,6 +79,7 @@ def make_score(plan, path):
         [(41, 57, 60, 64, 67), (40, 55, 59, 62, 67), (38, 53, 57, 60, 64), (43, 55, 59, 62, 65)],
         [(36, 55, 59, 62, 64), (33, 55, 60, 64, 67), (38, 57, 60, 64, 65), (43, 53, 59, 62, 64)],
         [(45, 55, 59, 60, 64), (38, 54, 57, 60, 64), (43, 54, 57, 59, 62), (40, 55, 59, 62, 66)],
+        [(39, 55, 58, 62, 65), (36, 51, 55, 58, 62), (41, 56, 60, 63, 67), (34, 53, 56, 60, 62)],
     ][mode]
     for bar in range(int(seconds / (4 * beat)) + 1):
         root, *chord = chords[bar % 4]
@@ -96,7 +97,9 @@ def make_score(plan, path):
         for pulse, n in [(0, root), (1.54, root + 12), (2.45, root + 7), (3.48, root + 12)]:
             tone(anchor + pulse * beat, n, beat * 0.91, 0.33 if not pulse else 0.205, "bass")
         if bar != 3:
-            for pulse in [[0, 1.5, 2, 3.52], [0, 1.72, 2.56], [0, 2, 2.52], [0, 1.65, 2.5]][mode]:
+            for pulse in [[0, 1.5, 2, 3.52], [0, 1.72, 2.56], [0, 2, 2.52], [0, 1.65, 2.5], [0, 1.52, 2.52, 3.54]][
+                mode
+            ]:
                 kick(anchor + pulse * beat, 0.51 if pulse == 0 else 0.33)
             for pulse in [1, 3]:
                 clap(anchor + pulse * beat + 0.012)
@@ -115,6 +118,15 @@ def make_score(plan, path):
             for j in range(6):
                 hat(at + j * 0.036, 0.14)
                 tone(at + j * 0.036, 72 + j % 2, 0.065, 0.07, "mallet")
+        if mode == 4 and i < 5:
+            # A metal knock and a pull-tab pop align with the illustrations.
+            t = axis(0.29)
+            knock = sum(np.sin(TAU * 525 * t * f) / f for f in (1, 2.16, 3.42, 4.66))
+            add(at + 0.25, knock * np.exp(-19 * t) * np.minimum(1, t * 400), 0.17, 0.38)
+            if i in (1, 4):
+                release = np.sin(TAU * (117 * t + 6 * (1 - np.exp(-30 * t))))
+                add(at + 0.52, release * np.exp(-27 * t), 0.32, 0.62)
+                hat(at + 0.53, 0.2, wide=True)
         if mode == 3 and i < 5:
             # Two short, inharmonic ceramic taps as the place setting arrives.
             t = axis(0.31)

@@ -8,7 +8,7 @@ import numpy as np
 
 from tablecall.store import ROOT
 
-from .library import HOOKS, SUBJECTS, hook_for
+from .library import HOOKS, hook_for, stories, story
 
 AUDIO = ROOT / "studio" / "art" / "narrator.opus"
 INDEX = AUDIO.with_suffix(".json")
@@ -24,7 +24,7 @@ MORE = "Build a list for your next dinner."
 
 def script(p):
     """Length is 18 seconds. Each line starts just after its matching cut."""
-    s = SUBJECTS[p["subject"]]
+    s = story(p["subject"], p.get("edition", 0))
     action = {"card": CARD, "carry": CHOICES, "next": MORE}.get(p.get("action"), CTA)
     if p["format"] == "screen":
         return (p["hook"], PICK, DISH, s.first, s.second, action)
@@ -46,7 +46,7 @@ def phrases():
                 MORE,
                 *[
                     text
-                    for s in SUBJECTS
+                    for _, _, s in stories()
                     for text in [s.first, s.second, s.reveal, *[hook_for(s, style) for style in HOOKS]]
                 ],
             ]

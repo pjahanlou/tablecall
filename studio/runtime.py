@@ -36,6 +36,7 @@ EVENTS = (
     "matched_complete",
     "helped",
     "missing",
+    "withdrawn",
 )
 
 
@@ -83,6 +84,7 @@ def history(store):
         in_scope = r["published"] and r["published"] > cutoff
         r["events"] = funnel(r["plan"], totals) if in_scope else None
         r["log_conflict"] = bool(totals.get("disputed"))
+        r["withdrawn_reply"] = bool(totals.get("withdrawn"))
         r["windows"] = samples.get(code, []) if in_scope else []
     return rows
 

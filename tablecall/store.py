@@ -24,7 +24,7 @@ SF = ZoneInfo("America/Los_Angeles")
 DAY = 86400
 TTL = 7 * DAY
 ACTIVE = ("queued", "dialing", "ringing", "talking")
-DONE = ("answered", "inconclusive", "unanswered", "declined", "failed", "cancelled")
+DONE = ("answered", "inconclusive", "unanswered", "declined", "failed", "cancelled", "withdrawn")
 ALLERGENS = (
     "Peanuts",
     "Tree nuts",

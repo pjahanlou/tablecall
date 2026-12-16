@@ -34,6 +34,11 @@ import {
   states,
   active,
   Shortlist,
+  Example,
+  ExampleKey,
+  isFollowUp,
+  matchedExamples,
+  topicTitle,
 } from "./api";
 const toggle = (arr: string[], name: string) =>
   arr.includes(name) ? arr.filter((n) => n !== name) : [...arr, name];
@@ -220,6 +225,8 @@ function CopyQuestions({
 }
 type Props = {
   p: Place;
+  examples: Example[];
+  example?: ExampleKey;
   allergens: string[];
   code: string;
   shortlist?: Shortlist;
@@ -229,6 +236,8 @@ type Props = {
 };
 export function Ask({
   p,
+  examples,
+  example,
   allergens,
   code,
   onSuccess,
@@ -250,6 +259,25 @@ export function Ask({
     [err, setErr] = useState(""),
     [approved, approve] = useState(false),
     [check, setCheck] = useState(false);
+  const matched = kitchen ? [] : matchedExamples(examples, dish, which);
+  const inspiration = Array.from(
+    new Set(
+      (examples || [])
+        .filter((item) => which.includes(item.allergy))
+        .map((item) => item.food),
+    ),
+  );
+  const suggestion =
+    example &&
+    examples?.find(
+      (e) => e.food === example.food && e.allergy === example.allergy,
+    );
+  const clearDetails = () =>
+    setFields((old) => old.filter((t) => !isFollowUp(t)));
+  function changeDish(value: string) {
+    setDish(value);
+    clearDetails();
+  }
   const selection = {
     place: p.id,
     scope: kitchen ? "kitchen" : "dish",
@@ -283,7 +311,11 @@ export function Ask({
         );
       } else if (!review) {
         setReview(await api("review", { ...selection, code }));
-        reuse(again ? { allergens: which, topics: fields } : undefined);
+        reuse(
+          again
+            ? { allergens: which, topics: fields.filter((t) => !isFollowUp(t)) }
+            : undefined,
+        );
         approve(false);
       }
     } catch (e) {
@@ -380,6 +412,34 @@ export function Ask({
               )}
             </p>
           )}
+          {suggestion && !which.length && kitchen && !dish && (
+            <div className="example-note">
+              <span className="eyebrow">From the Reel</span>
+              <h3>
+                {suggestion.food} · {suggestion.allergy}
+              </h3>
+              <span className="fine">
+                An example only. Check this menu and every allergy before using
+                it.
+              </span>
+              <button
+                type="button"
+                className="text"
+                onClick={() => {
+                  setKitchen(false);
+                  setDish(suggestion.food.toLowerCase());
+                  setWhich([suggestion.allergy]);
+                  setFields([
+                    "ingredients",
+                    ...suggestion.questions.map((q) => q.topic),
+                    "cross_contact",
+                  ]);
+                }}
+              >
+                Try these questions <ArrowRight size={16} />
+              </button>
+            </div>
+          )}
           <fieldset>
             <legend>What should we ask about?</legend>
             <div className="chips">
@@ -392,7 +452,10 @@ export function Ask({
                     key={a}
                     aria-pressed={which.includes(a)}
                     disabled={which.length >= 4 && !which.includes(a)}
-                    onClick={() => setWhich(toggle(which, a))}
+                    onClick={() => {
+                      setWhich(toggle(which, a));
+                      clearDetails();
+                    }}
                   >
                     {which.includes(a) && <Check size={15} />}
                     {a}
@@ -420,7 +483,10 @@ export function Ask({
                   key={s}
                   type="button"
                   aria-pressed={i === 0 ? kitchen : !kitchen}
-                  onClick={() => setKitchen(i === 0)}
+                  onClick={() => {
+                    if (kitchen !== (i === 0)) clearDetails();
+                    setKitchen(i === 0);
+                  }}
                 >
                   {s}
                 </button>
@@ -438,7 +504,7 @@ export function Ask({
                   list="menu"
                   maxLength={54}
                   value={dish}
-                  onChange={(e) => setDish(e.target.value)}
+                  onChange={(e) => changeDish(e.target.value)}
                 />
                 <datalist id="menu">
                   {p.dishes.map((s) => (
@@ -452,7 +518,7 @@ export function Ask({
                         type="button"
                         key={s}
                         className="pill"
-                        onClick={() => setDish(s)}
+                        onClick={() => changeDish(s)}
                       >
                         {s}
                       </button>
@@ -467,6 +533,31 @@ export function Ask({
                       : "This location accepts whole-kitchen calls. You can copy a list for any dish."
                     : "We’ll use this wording in your questions."}
                 </span>
+                {!p.available && !dish && inspiration.length > 0 && (
+                  <details className="record dish-examples">
+                    <summary>Try a dish with follow-up questions</summary>
+                    <p>
+                      Examples only. Check what this restaurant actually offers.
+                    </p>
+                    <div className="chips">
+                      {inspiration.map((food) => (
+                        <button
+                          type="button"
+                          key={food}
+                          className="pill"
+                          onClick={() => {
+                            changeDish(food.toLowerCase());
+                            document
+                              .querySelector<HTMLInputElement>("#dish")
+                              ?.focus({ preventScroll: true });
+                          }}
+                        >
+                          {food}
+                        </button>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </>
             )}
           </fieldset>
@@ -477,12 +568,43 @@ export function Ask({
                 <input
                   type="checkbox"
                   checked={fields.includes(k)}
-                  disabled={fields.length >= 4 && !fields.includes(k)}
+                  disabled={
+                    (fields.length >= 4 && !fields.includes(k)) ||
+                    (k === "ingredients" && fields.some(isFollowUp))
+                  }
                   onChange={() => setFields(toggle(fields, k))}
                 />
                 {label}
               </label>
             ))}
+            {matched.length > 0 && (
+              <div className="example-note followups">
+                <h3>More to ask about {matched[0].food.toLowerCase()}</h3>
+                <span className="fine">
+                  Keep ingredients selected so staff hear the dish and all your
+                  allergies first. These are example questions.
+                </span>
+                {matched.map((e) => (
+                  <div key={e.allergy}>
+                    <span className="eyebrow">{e.allergy}</span>
+                    {e.questions.map((q) => (
+                      <label className="check" key={q.topic}>
+                        <input
+                          type="checkbox"
+                          checked={fields.includes(q.topic)}
+                          disabled={
+                            !fields.includes("ingredients") ||
+                            (fields.length >= 4 && !fields.includes(q.topic))
+                          }
+                          onChange={() => setFields(toggle(fields, q.topic))}
+                        />
+                        {q.question}
+                      </label>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
             <span className="fine" aria-live="polite">
               {fields.length === 4
                 ? "Four topics selected. Uncheck one to swap it."
@@ -502,7 +624,7 @@ export function Ask({
               Reuse these allergies and topics
               <span className="fine">
                 For other restaurants in this tab until you refresh or clear
-                your choices.
+                your choices. Dish follow-ups stay here.
               </span>
             </div>
           </label>
@@ -518,7 +640,7 @@ export function Ask({
           {review.questions.map((item, i) => (
             <div className="question" key={item.topic}>
               <small>
-                {i + 1} · {topics[item.topic]}
+                {i + 1} · {topicTitle(item.topic)}
               </small>
               <p>{item.question}</p>
             </div>
@@ -625,6 +747,8 @@ const explain: Record<string, string> = {
   answered:
     "These are speech transcripts that staff confirmed during a readback. They can still be wrong or incomplete.",
   cancelled: "Cancelled before dialing. No call was placed.",
+  withdrawn:
+    "The restaurant withdrew this reply. Don’t use any earlier wording or saved copies. Speak directly with staff before ordering.",
 };
 export function Result({
   r,
@@ -643,7 +767,7 @@ export function Result({
     [confirm, set] = useState(false);
   const [card, show] = useState(false);
   useEffect(() => {
-    if (active(r) || r.seen) return;
+    if (active(r) || r.seen || offline || r.status === "withdrawn") return;
     let pending = false;
     const mark = () => {
       if (pending || document.visibilityState !== "visible") return;
@@ -660,7 +784,7 @@ export function Result({
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", mark);
     };
-  }, [r.id, r.status, r.seen]);
+  }, [r.id, r.status, r.seen, offline]);
   async function act(action: string) {
     try {
       error("");
@@ -672,7 +796,25 @@ export function Result({
       error(message(e));
     }
   }
-  if (card)
+  if (offline && r.questions.some((q) => q.confirmed)) {
+    return (
+      <>
+        <button className="text eyebrow" onClick={onBack}>
+          <ArrowLeft size={16} />
+          My requests
+        </button>
+        <h2>{p.name}</h2>
+        <p role="alert" className="warning">
+          We can’t check for updates to this reply. Don’t rely on an earlier
+          copy. Confirm directly with staff.
+        </p>
+        <button className="primary" onClick={() => void refresh()}>
+          Check for updates
+        </button>
+      </>
+    );
+  }
+  if (card && r.status !== "withdrawn" && !r.provider_disputed)
     return (
       <StaffCard
         r={r}
@@ -704,12 +846,23 @@ export function Result({
           {states[r.status]}
         </h3>
         <p>
-          {r.provider_disputed
-            ? "The provider’s call log doesn’t match this request. We’ve withheld the reply. Check the restaurant’s official contact details before asking again."
-            : explain[r.status]}
+          {r.status === "withdrawn"
+            ? explain.withdrawn
+            : r.provider_disputed
+              ? "The provider’s call log doesn’t match this request. We’ve withheld the reply. Check the restaurant’s official contact details before asking again."
+              : explain[r.status]}
         </p>
         {r.status === "queued" && <b>Scheduled · {when(r.due)}</b>}
         {offline && <p>Connection interrupted. Reconnecting…</p>}
+        {r.withdrawn_at && <p>Withdrawn · {when(r.withdrawn_at)}</p>}
+        {r.status === "withdrawn" && !r.seen && (
+          <button
+            className="primary"
+            onClick={() => void act("acknowledge-withdrawal")}
+          >
+            I’ve seen this update
+          </button>
+        )}
       </div>
       {r.started && (
         <>
@@ -761,7 +914,7 @@ export function Result({
       {!active(r) && <Safety />}
       {r.questions.map((q) => (
         <div key={q.topic} className="question">
-          <small>{topics[q.topic]}</small>
+          <small>{topicTitle(q.topic)}</small>
           <p>{q.question}</p>
           {q.confirmed ? (
             <>

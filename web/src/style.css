@@ -1091,6 +1091,15 @@ legend {
 .record p {
   font-size: 13px;
 }
+.record.dish-examples summary {
+  font-size: 14px;
+  font-weight: 650;
+  padding: 12px 0;
+  color: var(--red);
+}
+.record.dish-examples p {
+  margin: 0 0 10px;
+}
 .record.opening {
   margin: 12px 0;
   padding: 5px 0;
@@ -1151,6 +1160,32 @@ legend {
 .again .fine {
   margin-top: 3px;
   font-weight: 450;
+}
+.example-note {
+  border: 1px solid #e8d3b8;
+  background: #fff4e2;
+  padding: 16px;
+  margin: 16px 0;
+  border-radius: 16px;
+}
+.example-note .text {
+  margin-top: 8px;
+  min-height: 42px;
+}
+.example-note h3 {
+  margin: 4px 0;
+  font-family: var(--serif);
+}
+.example-note.followups .eyebrow {
+  margin: 12px 0 2px;
+}
+.example-note.followups .check {
+  padding: 6px 0;
+  line-height: 1.4;
+}
+.example-note.followups .check:has(input:disabled) {
+  cursor: default;
+  color: var(--muted);
 }
 .staffcard {
   padding-top: 5px;

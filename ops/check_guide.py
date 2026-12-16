@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+from tablecall.followups import EXAMPLES
 from tablecall.questions import Selection, questions
 from tablecall.store import ALLERGENS, PLACES, ROOT
 
@@ -149,6 +150,54 @@ def run(url, server, thread):
             page.locator("dialog[open]").wait_for(state="detached")
             assert not errors, errors
 
+        # A second pass uses a prewritten question pair for each exact food and
+        # allergy. The list is editorial, independent of the historical venue.
+        verified_pairs = set()
+        for i, example in enumerate(EXAMPLES):
+            if i % 27 == 0:
+                page.set_viewport_size({"width": 320 if i % 2 else 390, "height": 844})
+            page.locator(".restaurant").nth(i % 100).tap()
+            place = places[page.locator("dialog h2.heading").inner_text()]
+            if ALLERGENS.index(example["allergy"]) >= 10:
+                page.get_by_role("button", name="More", exact=True).tap()
+            page.get_by_role("button", name=example["allergy"], exact=True).tap()
+            page.get_by_role("button", name="Dish or ingredient", exact=True).tap()
+            page.locator(".dish-examples summary").tap()
+            page.locator(".dish-examples").get_by_role("button", name=example["food"], exact=True).tap()
+            assert page.locator("input#dish").input_value() == example["food"].lower()
+            assert page.locator(".followups .check").all_inner_texts() == [
+                q["question"] for q in example["questions"]
+            ]
+            assert not page.locator(".followups input:checked").count()
+            page.get_by_label(topics[1], exact=True).uncheck()
+            for j in range(2):
+                page.locator(".followups .check").nth(j).tap()
+            assert page.locator(".followups input:checked").count() == 2
+            bounded((i, "followup"))
+            page.get_by_role("button", name="Review questions").tap()
+            page.get_by_text("Review your questions", exact=True).wait_for()
+            expected = questions(
+                Selection(
+                    place=place,
+                    scope="dish",
+                    dish=example["food"].lower(),
+                    allergens=[example["allergy"]],
+                    topics=["ingredients", "cross_contact", *(q["topic"] for q in example["questions"])],
+                )
+            )
+            got = page.locator(".question p").all_inner_texts()
+            assert [q["question"] for q in expected] == got
+            assert len(got) == 4
+            bounded((i, "followup review"))
+            page.get_by_role("button", name="Show questions to staff").tap()
+            assert page.locator(".staffcard li").all_inner_texts() == got
+            assert page.locator(".staffcard h2").inner_text() == example["allergy"]
+            bounded((i, "followup card"))
+            verified_pairs.add(tuple(got[1:3]))
+            page.keyboard.press("Escape")
+            page.locator("dialog[open]").wait_for(state="detached")
+            assert not errors, errors
+        assert len(verified_pairs) == 108
         assert not context.cookies()
         items = page.evaluate("JSON.stringify([localStorage,sessionStorage])")
         assert not any(x in items for x in ["Peanuts", "Tree nuts", "pesto", "roasted red pepper sauce"]), items
@@ -170,6 +219,9 @@ def run(url, server, thread):
             "matched_address_and_source_for_each": True,
             "reviewed_prompts_matching_server_templates": 4 * len(seen),
             "cards_matching_review": len(seen),
+            "additional_followup_cards": len(verified_pairs),
+            "distinct_selected_followup_pairs": len(verified_pairs),
+            "total_matched_questions": 4 * (len(seen) + len(verified_pairs)),
             "requests_reaching_server_after_offline_reload": len(calls) - initial,
             "js_errors": len(errors),
             "cookies_after_check": 0,

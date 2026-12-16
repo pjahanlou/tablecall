@@ -10,6 +10,7 @@ web/*
 !web/vite.config.js
 !tablecall
 !studio
+studio/art/tmp*/
 !ops
 **/__pycache__
 **/.env*
