@@ -1,0 +1,600 @@
+import { useState, useEffect } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  MapPin,
+  Check,
+  Copy,
+  PhoneCall,
+  Info,
+  LockKeyhole,
+  ChevronDown,
+  TriangleAlert,
+  Trash2,
+  Clock3,
+  PhoneMissed,
+  FileCheck2,
+} from "lucide-react";
+import {
+  Receipt,
+  Review,
+  Place,
+  when,
+  date,
+  maps,
+  tel,
+  api,
+  guide,
+  message,
+  topics,
+  states,
+  active,
+} from "./api";
+const toggle = (arr: string[], name: string) =>
+  arr.includes(name) ? arr.filter((n) => n !== name) : [...arr, name];
+function Address({ p }: { p: Place }) {
+  return (
+    <a className="address" target="_blank" rel="noreferrer" href={maps(p)}>
+      <MapPin size={15} />
+      {p.street} · {p.area}
+      <ArrowUpRight size={15} />
+    </a>
+  );
+}
+function Source({ r }: { r: Review }) {
+  return (
+    <div className="fine source">
+      {tel(r.number)} ·{" "}
+      <a href={r.source} target="_blank" rel="noreferrer">
+        Business source <ArrowUpRight size={13} />
+      </a>{" "}
+      · Checked {date(r.verified)}
+    </div>
+  );
+}
+function Safety() {
+  return (
+    <p className="warning">
+      <TriangleAlert size={20} />A reply can’t guarantee safety. Ingredients and
+      prep can change. Confirm details with staff before ordering.
+    </p>
+  );
+}
+function CopyQuestions({ r, p }: { r: Review; p: Place }) {
+  const [copied, setCopied] = useState(false),
+    [select, setSelect] = useState(false);
+  const text =
+    p.name +
+    " · " +
+    p.street +
+    "\n\nHi, could you help with a food allergy question?\n" +
+    r.questions.map(({ question }) => question).join("\n") +
+    "\nThanks for your help.";
+  return (
+    <>
+      <button
+        type="button"
+        className={r.token ? "subtle" : "primary"}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 3000);
+          } catch {
+            setSelect(true);
+          }
+        }}
+      >
+        {copied ? (
+          <>
+            <Check size={19} />
+            Copied
+          </>
+        ) : (
+          <>
+            <Copy size={18} />
+            Copy questions
+          </>
+        )}
+      </button>
+      {select && (
+        <>
+          <label className="block">
+            Select and copy your questions
+            <textarea
+              className="input"
+              readOnly
+              value={text}
+              rows={8}
+              onFocus={(e) => e.target.select()}
+            />
+          </label>
+        </>
+      )}
+    </>
+  );
+}
+type Props = {
+  p: Place;
+  allergens: string[];
+  code: string;
+  onSuccess: (r: Receipt) => void;
+  onUncertain: () => void;
+};
+export function Ask({ p, allergens, code, onSuccess, onUncertain }: Props) {
+  const [which, setWhich] = useState<string[]>([]),
+    [more, setMore] = useState(false);
+  const [kitchen, setKitchen] = useState(true),
+    [dish, setDish] = useState("");
+  const [fields, setFields] = useState(Object.keys(topics).slice(0, 3)),
+    [review, setReview] = useState<Review>(),
+    [busy, setBusy] = useState(false),
+    [err, setErr] = useState(""),
+    [approved, approve] = useState(false),
+    [check, setCheck] = useState(false);
+  const selection = {
+    place: p.id,
+    scope: kitchen ? "kitchen" : "dish",
+    dish: kitchen ? "" : dish.trim(),
+    allergens: which,
+    topics: fields,
+  };
+  const invalid = !which.length
+    ? "Pick at least one allergy."
+    : !fields.length
+      ? "Select at least one topic."
+      : !kitchen && dish.trim().length < 2
+        ? "Enter a dish or choose the whole kitchen."
+        : "";
+  const submit = async () => {
+    if (invalid) {
+      setErr(invalid);
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    try {
+      if (review?.token && approved) {
+        onSuccess(
+          await api("requests", {
+            ...selection,
+            code,
+            token: review.token,
+            consent: true,
+          }),
+        );
+      } else if (!review) {
+        setReview(await api("review", selection));
+        approve(false);
+      }
+    } catch (e) {
+      if (review) setCheck(true);
+      setErr(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    document.querySelector("dialog")?.scrollTo(0, 0);
+    document
+      .querySelector<HTMLElement>(".heading")
+      ?.focus({ preventScroll: true });
+  }, [review]);
+  function back() {
+    setReview(undefined);
+    setErr("");
+    setCheck(false);
+    approve(false);
+  }
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="eyebrow">
+        {review ? (
+          <button type="button" className="text" onClick={back} disabled={busy}>
+            <ArrowLeft size={17} />
+            Edit choices
+          </button>
+        ) : (
+          "Your questions"
+        )}
+      </div>
+      <h2 className="heading" tabIndex={-1}>
+        {review ? "Review your questions" : p.name}
+      </h2>
+      {review && <h3>{p.name}</h3>}
+      <Address p={p} />
+      <details className="record">
+        <summary>Directory source</summary>
+        <p>
+          SF public records · {p.inspected} · permit {p.record}. This is a
+          historical listing. It doesn’t confirm current operations or allergy
+          practices.{" "}
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href={
+              "https://data.sf.gov/resource/tvy3-wexg.json?permit_number=" +
+              encodeURIComponent(p.record)
+            }
+          >
+            View records
+          </a>
+        </p>
+      </details>
+      {!review ? (
+        <>
+          {!p.available && (
+            <p className="note">
+              <Info size={18} />
+              {guide ? (
+                "This guide creates questions you can copy. It doesn’t make calls."
+              ) : (
+                <>
+                  Calls{" "}
+                  {p.verified
+                    ? "aren’t available right now"
+                    : "haven’t opened here yet"}
+                  . Build a list of questions you can copy.
+                </>
+              )}
+            </p>
+          )}
+          <fieldset>
+            <legend>What should we ask about?</legend>
+            <div className="chips">
+              {allergens
+                .filter((a, i) => i < 10 || more || which.includes(a))
+                .map((a) => (
+                  <button
+                    type="button"
+                    className="pill"
+                    key={a}
+                    aria-pressed={which.includes(a)}
+                    disabled={which.length >= 4 && !which.includes(a)}
+                    onClick={() => setWhich(toggle(which, a))}
+                  >
+                    {which.includes(a) && <Check size={15} />}
+                    {a}
+                  </button>
+                ))}
+              <button
+                type="button"
+                className="text"
+                onClick={() => setMore(!more)}
+                aria-expanded={more}
+              >
+                {more ? "Show less" : "More"}
+                <ChevronDown size={15} />
+              </button>
+            </div>
+            <span className="fine">
+              Choose up to four. Peanuts and tree nuts are separate.
+            </span>
+          </fieldset>
+          <fieldset>
+            <legend>Where should we start?</legend>
+            <div className="switch">
+              {["Whole kitchen", "Specific dish"].map((s, i) => (
+                <button
+                  key={s}
+                  type="button"
+                  aria-pressed={i === 0 ? kitchen : !kitchen}
+                  onClick={() => setKitchen(i === 0)}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            {!kitchen && (
+              <>
+                <label className="block" htmlFor="dish">
+                  Dish or component
+                </label>
+                <input
+                  className="input"
+                  id="dish"
+                  placeholder="e.g. basil pesto"
+                  list="menu"
+                  maxLength={54}
+                  value={dish}
+                  onChange={(e) => setDish(e.target.value)}
+                />
+                <datalist id="menu">
+                  {p.dishes.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </datalist>
+                {p.available && (
+                  <div className="chips">
+                    {p.dishes.map((s) => (
+                      <button
+                        type="button"
+                        key={s}
+                        className="pill"
+                        onClick={() => setDish(s)}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <span className="fine">
+                  No personal details.{" "}
+                  {p.available
+                    ? "Only listed items can be read over the phone."
+                    : "We’ll use this wording in your questions."}
+                </span>
+              </>
+            )}
+          </fieldset>
+          <fieldset>
+            <legend>What would you like to know?</legend>
+            {Object.entries(topics).map(([k, label]) => (
+              <label className="check" key={k}>
+                <input
+                  type="checkbox"
+                  checked={fields.includes(k)}
+                  onChange={() => setFields(toggle(fields, k))}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+          <span className="fine">
+            {guide
+              ? "Your questions stay on this device."
+              : "Review sends your selections to Tablecall without saving them. Please leave out personal details."}
+          </span>
+        </>
+      ) : (
+        <>
+          {review.token && <Source r={review} />}
+          {review.questions.map((item, i) => (
+            <div className="question" key={item.topic}>
+              <small>
+                {i + 1} · {topics[item.topic]}
+              </small>
+              <p>{item.question}</p>
+            </div>
+          ))}
+          <Safety />
+          {review.token ? (
+            <>
+              <div className="note">
+                <Clock3 size={19} />
+                One call{" "}
+                {review.due! < Date.now() / 1000 + 60
+                  ? "as soon as you confirm"
+                  : "around " + when(review.due)}
+                . Check My requests in this browser for updates.
+              </div>
+              <label className="check agree">
+                <input
+                  type="checkbox"
+                  checked={approved}
+                  onChange={(e) => approve(e.target.checked)}
+                />
+                I authorize one automated call to this restaurant. Tablecall and
+                Twilio will process these questions and, with staff consent,
+                transcribe replies. No audio recording. My request stays here
+                for seven days.
+              </label>
+              <div className="fine">
+                <LockKeyhole size={14} /> We won’t share your name or number.{" "}
+                {code && "Request outcome counted for Reel " + code + "."}
+              </div>
+            </>
+          ) : (
+            <p className="note">
+              <Info size={18} />
+              {review.reason} No call has been requested.
+            </p>
+          )}
+        </>
+      )}
+      {err && (
+        <p className="error" role="alert">
+          {err}
+          {check && (
+            <>
+              {" "}
+              Check My requests before trying again.
+              <button type="button" className="text" onClick={onUncertain}>
+                View my requests
+              </button>
+            </>
+          )}
+        </p>
+      )}
+      {(!review || review.token) && (
+        <button
+          disabled={busy || (!!review && !approved) || check}
+          className="primary"
+          type="submit"
+        >
+          {busy ? (
+            "One moment…"
+          ) : review ? (
+            <>
+              <PhoneCall size={19} />
+              Request one call
+            </>
+          ) : (
+            <>
+              Review questions <ArrowRight size={19} />
+            </>
+          )}
+        </button>
+      )}
+      {review && <CopyQuestions r={review} p={p} />}
+    </form>
+  );
+}
+const explain: Record<string, string> = {
+  queued:
+    "You can cancel until dialing starts. Come back to My requests on this browser for the result.",
+  dialing: "We’re trying the restaurant. This page updates automatically.",
+  ringing: "Waiting for staff to pick up. This page updates automatically.",
+  talking:
+    "We ask permission before transcribing and read each answer back for confirmation.",
+  unanswered:
+    "No staff response was confirmed. The line may have been busy or gone to voicemail. We won’t call again automatically.",
+  declined: "We respect the restaurant’s choice. There’s no reply to rely on.",
+  failed:
+    "We couldn’t verify the call outcome. No automatic retry will be made.",
+  inconclusive:
+    "There are gaps or uncertain answers. Check the open questions directly with the kitchen.",
+  answered:
+    "These are speech transcripts that staff confirmed during a readback. They can still be wrong or incomplete.",
+  cancelled: "You cancelled before we dialed.",
+};
+export function Result({
+  r,
+  p,
+  onBack,
+  refresh,
+  offline,
+}: {
+  r: Receipt;
+  p: Place;
+  onBack: () => void;
+  refresh: () => Promise<Receipt[] | undefined>;
+  offline: boolean;
+}) {
+  const [err, error] = useState(""),
+    [confirm, set] = useState(false);
+  useEffect(() => {
+    if (!active(r) && document.visibilityState === "visible")
+      void api("requests/" + r.id + "/seen", {}).catch(() => {});
+  }, [r.id, r.status]);
+  async function act(action: string) {
+    try {
+      await api("requests/" + r.id + "/" + action, {});
+      if (action === "delete") onBack();
+      await refresh();
+      set(false);
+    } catch (e) {
+      error(message(e));
+    }
+  }
+  return (
+    <>
+      <button className="text eyebrow" onClick={onBack}>
+        <ArrowLeft size={16} />
+        My requests
+      </button>
+      <h2>{p.name}</h2>
+      <Address p={p} />
+      <p>
+        {r.dish || "Whole kitchen"} · {r.allergens.join(", ")}
+      </p>
+      <div className="outcome" role="status">
+        <h3>
+          {active(r) ? (
+            <Clock3 size={20} />
+          ) : r.status === "answered" ? (
+            <FileCheck2 size={21} />
+          ) : (
+            <PhoneMissed size={20} />
+          )}
+          {states[r.status]}
+        </h3>
+        <p>{explain[r.status]}</p>
+        {r.status === "queued" && <b>Scheduled · {when(r.due)}</b>}
+        {offline && <p>Connection interrupted. Reconnecting…</p>}
+      </div>
+      {r.started && (
+        <>
+          <h3>Call details</h3>
+          <p>
+            {when(r.started)}
+            <br />
+            {r.role ? r.role + " · role self-reported" : "No role confirmed"}
+            {r.consent && (
+              <>
+                <br />
+                Staff opted in · {when(r.consent)}
+              </>
+            )}
+            {r.reference && (
+              <>
+                <br />
+                Call reference · {r.reference}
+              </>
+            )}
+          </p>
+        </>
+      )}
+      <Source r={r} />
+      {!active(r) && <Safety />}
+      {r.questions.map((q) => (
+        <div key={q.topic} className="question">
+          <small>{topics[q.topic]}</small>
+          <p>{q.question}</p>
+          {q.confirmed ? (
+            <>
+              <blockquote>“{q.text}”</blockquote>
+              <span className="fine">
+                Staff confirmed readback · {when(q.confirmed)}
+              </span>
+              {q.unclear && (
+                <p className="caution">Uncertain · Check again in person</p>
+              )}
+            </>
+          ) : (
+            <span className="caution">
+              {active(r)
+                ? "Waiting for reply"
+                : q.reason || "Unanswered · Ask before ordering"}
+            </span>
+          )}
+        </div>
+      ))}
+      {!active(r) && r.status !== "cancelled" && (
+        <>
+          <h3>Before you order</h3>
+          <p>
+            Tell staff about your allergy. Ask about any changes today, specific
+            precautions and anything left unanswered. If unsure, don’t rely on
+            this reply.
+          </p>
+          <a className="primary" href={"tel:" + r.number}>
+            <PhoneCall size={18} />
+            Call {tel(r.number)} yourself
+          </a>
+          <CopyQuestions p={p} r={r} />
+        </>
+      )}
+      <p className="fine">Private to this browser until {when(r.expires)}.</p>
+      {err && <p role="alert">{err}</p>}
+      {r.status === "queued" ? (
+        <button className="subtle" onClick={() => act("cancel")}>
+          Cancel call
+        </button>
+      ) : (
+        !active(r) &&
+        (confirm ? (
+          <>
+            <button className="primary" onClick={() => act("delete")}>
+              Permanently delete request
+            </button>
+            <button className="subtle" onClick={() => set(false)}>
+              Keep request
+            </button>
+          </>
+        ) : (
+          <button className="subtle" onClick={() => set(true)}>
+            <Trash2 size={16} />
+            Delete request
+          </button>
+        ))
+      )}
+    </>
+  );
+}

@@ -1,0 +1,20 @@
+[project]
+name = "tablecall"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi>=0.121,<1","uvicorn>=0.35,<1","httpx>=0.28,<1","cryptography>=46,<52",
+  "twilio>=9.7,<10", "pillow>=12,<14", "numpy>=2.3,<3","fonttools[woff]>=4.59,<5"
+]
+
+[dependency-groups]
+dev = ["pytest>=8.4,<10", "ruff>=0.12,<1","playwright>=1.55,<2"]
+
+[tool.pytest.ini_options]
+testpaths=["tests"]
+pythonpath=["."]
+
+[tool.ruff]
+line-length=115
+[tool.ruff.lint]
+select=["E4","E7","E9","F","I"]

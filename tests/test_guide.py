@@ -1,0 +1,100 @@
+"""Run against a local copy of the exact GitHub Pages output. No external calls."""
+
+import os
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+from tablecall.questions import Selection, questions
+from tablecall.store import PLACES, ROOT
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+
+@pytest.fixture(scope="module")
+def url(tmp_path_factory):
+    root = tmp_path_factory.mktemp("guide")
+    assert (ROOT / "web/guide/index.html").exists(), "Run ops/build-guide.sh first"
+    (root / "tablecall").symlink_to(ROOT / "web/guide", target_is_directory=True)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), lambda *a, **kw: Quiet(*a, directory=root, **kw))
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    yield f"http://127.0.0.1:{server.server_port}/tablecall/"
+    server.shutdown()
+    t.join()
+    server.server_close()
+
+
+def axe(p):
+    p.add_script_tag(path=str(ROOT / "web/node_modules/axe-core/axe.min.js"))
+    issues = p.evaluate(
+        """async()=> (await axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}})).violations.map(x=>[x.id,x.nodes.map(n=>n.target).slice(0,3)])"""
+    )
+    assert not issues, issues
+
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1440])
+def test_guide(url, width):
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
+        p = b.new_page(
+            viewport={"width": width, "height": 790},
+            reduced_motion="reduce",
+            permissions=["clipboard-read", "clipboard-write"],
+        )
+        p.set_default_timeout(4000)
+        errors, reqs = [], []
+        p.on("pageerror", lambda e: errors.append(str(e)))
+        p.on("request", lambda q: reqs.append((q.method, q.url)))
+        p.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
+        p.goto(url, wait_until="networkidle")
+        assert p.locator("body").evaluate("e=>e.scrollWidth") == width
+        assert p.locator(".count h2").inner_text() == "100 restaurants"
+        if width == 390:
+            axe(p)
+        for area in ["Mission District", "Marina", "Inner Sunset", "North Beach"]:
+            p.get_by_role("button", name=area, exact=True).click()
+            assert p.locator(".count h2").inner_text() == "25 restaurants"
+        p.get_by_role("button", name="All areas").click()
+        p.locator("input[type=search]").fill("tonys")
+        assert p.locator(".count h2").inner_text() == "2 restaurants"
+        p.locator(".like").first.click()
+        p.reload(wait_until="networkidle")
+        assert p.locator(".like").nth(1).get_attribute("aria-pressed") == "true"
+        p.locator(".restaurant").first.click()
+        if width == 390:
+            axe(p)
+        p.get_by_text("Peanuts", exact=True).click()
+        p.get_by_text("Tree nuts", exact=True).click()
+        p.get_by_text("Specific dish").click()
+        p.locator("#dish").fill("chicken tacos")
+        p.get_by_text("Review questions").click()
+        p.get_by_text("Copy questions", exact=True).click()
+        expect = questions(
+            Selection(
+                place=next(iter(PLACES)),
+                scope="dish",
+                dish="chicken tacos",
+                allergens=["Peanuts", "Tree nuts"],
+                topics=["ingredients", "accommodations", "cross_contact"],
+            )
+        )
+        p.get_by_text("Copied", exact=True).wait_for()
+        assert [q["question"] for q in expect] == p.locator(".question p").all_inner_texts()
+        assert expect[-1]["question"] in p.evaluate("navigator.clipboard.readText()")
+        if width == 390:
+            axe(p)
+        assert p.locator("dialog").evaluate("e=>e.scrollWidth<=e.clientWidth")
+        p.keyboard.press("Escape")
+        assert not p.locator("dialog").is_visible()
+        assert not errors, errors
+        assert all(
+            m == "GET" and path.startswith(url) and "chicken%20tacos" not in path and "/api/" not in path
+            for m, path in reqs
+        ), reqs
+        b.close()

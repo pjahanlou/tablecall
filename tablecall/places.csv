@@ -1,0 +1,101 @@
+area,name,cuisine,street,art,record,inspected,dba
+Mission District,La Taqueria,Mexican,2889 Mission St,tacos,14971,2024-05-22,LA TAQUERIA
+North Beach,Tony’s Pizza Napoletana,Pizza,1570 Stockton St,pizza,51768,2026-09-02,TONY'S PIZZA NAPOLETANA
+Inner Sunset,San Tung,Chinese,1031 Irving St,chicken,67330,2025-01-24,SAN TUNG RESTAURANT
+Marina,The Tipsy Pig,American,2231 Chestnut St,burger,55124,2024-08-13,TIPSY PIG THE
+Mission District,Foreign Cinema,California,2534 Mission St,salad,29473,2024-10-16,FOREIGN CINEMA
+North Beach,Sotto Mare,Seafood,552 Green St,oysters,80931,2026-09-03,SOTTO MARE OYSTERIA & SEAFOOD RESTAURANT
+Marina,A16,Italian,2355 Chestnut St,rigatoni,30316,2024-09-20,A16
+Inner Sunset,Ebisu,Japanese,1283 9th Ave,sushi,14956,2026-02-12,EBISU RESTAURANT
+Mission District,Tartine Bakery,Bakery,600 Guerrero St,croissant,34000,2025-02-18,TARTINE BAKERY
+North Beach,Mama’s on Washington Square,Brunch,1701 Stockton St,pancakes,30260,2025-10-16,MAMAS ON WASHINGTON SQUARE
+Marina,Delarosa,Italian,2175 Chestnut St,pizza,55276,2025-02-28,DELAROSA
+Inner Sunset,Izakaya Sozai,Japanese,1500 Irving St,ramen,66736,2025-01-31,IZAKAYA SOZAI
+Mission District,Flour + Water,Italian,2401 Harrison St,rigatoni,55178,2024-01-23,FLOUR + WATER
+North Beach,Il Casaro Pizzeria,Pizza,348 Columbus Ave,pizza,75147,2026-08-04,IL CASARO PIZZE MOZZARELLA BAR
+Marina,Causwells,American,2346 Chestnut St,burger,78338,2025-11-07,CAUSWELLS
+Inner Sunset,Tartine Inner Sunset,Bakery,1226 9th Ave,croissant,A97927,2025-06-20,TARTINE 9TH AVENUE
+Mission District,Burma Love,Burmese,211 Valencia St,noodles,83643,2025-01-15,BURMA LOVE
+North Beach,Golden Boy Pizza,Pizza,542 Green St,pizza,25129,2026-06-16,GOLDEN BOY PIZZA
+Marina,Mamanoko,Japanese,2317 Chestnut St,sushi,91270,2024-09-06,MAMANOKO
+Inner Sunset,Sushi Kazu,Japanese,841 Irving St,sushi,50730,2026-09-17,SUSHI KAZU
+Mission District,El Farolito,Mexican,2779 Mission St,tacos,28148,2026-02-06,TAQUERIA EL FAROLITO #1
+North Beach,Original Joe’s,Italian American,601 Union St,steak,68090,2026-08-12,ORIGINAL JOE'S
+Marina,Atelier Crenn,French,3127 Fillmore St,salad,65060,2026-06-12,ATELIER CRENN
+Inner Sunset,Arizmendi Bakery,Bakery,1331 9th Ave,pizza,32648,2025-03-28,ARIZMENDI BAKERY
+Mission District,Mission Curry House,Indian,2434 Mission St,curry,06762026,2026-07-13,MISSION CURRY HOUSE
+North Beach,Tommaso’s,Italian,1042 Kearny St,pizza,06743760,2026-08-26,TOMMASO'S
+Marina,Tiya,Indian,3213 Scott St,curry,06733864,2026-01-22,TIYA
+Inner Sunset,Underdogs Tres,Mexican,1224 9th Ave,tacos,108284,2026-06-18,UNDERDOGS TRES
+Mission District,Delfina,Italian,3621 18th St,rigatoni,28257,2024-07-29,DELFINA RESTAURANT
+North Beach,The Italian Homemade Company,Italian,716 Columbus Ave,rigatoni,78601,2025-06-12,THE ITALIAN HOMEMADE COMPANY
+Marina,Pacific Catch,Seafood,2027 Chestnut St,sushi,30081,2024-11-05,PACIFIC CATCH
+Inner Sunset,Pacific Catch,Seafood,1200 9th Ave,salad,52603,2025-05-28,PACIFIC CATCH
+Mission District,Taqueria Cancún,Mexican,2288 Mission St,tacos,29559,2025-06-03,CANCUN RESTAURANT
+North Beach,Fior d’Italia,Italian,2237 Mason St,rigatoni,70914,2026-09-14,FIOR D'ITALIA
+Marina,Super Duper Burgers,Burgers,2201 Chestnut St,burger,66999,2026-08-11,SUPER DUPER
+Inner Sunset,Marnee Thai,Thai,1243 9th Ave,noodles,110173,2025-04-16,MARNEE THAI RESTAURANT
+Mission District,ABV,American,3174 16th St,burger,78642,2025-04-24,ABV
+North Beach,Tony’s Coal-Fired Pizza & Slice House,Pizza,1556 Stockton St,pizza,A6990,2026-07-21,SLICE HOUSE BY TONY GEMIGNANI
+Marina,Dragon Well,Chinese,2142 Chestnut St,dumplings,29140,2025-11-12,DRAGON WELL
+Inner Sunset,Um.ma,Korean,1220 9th Ave,chicken,101673,2025-01-15,UM.MA
+Mission District,Puerto Alegre,Mexican,546 Valencia St,tacos,6083,2026-04-23,PUERTO ALEGRE RESTAURANT #1
+North Beach,Tosca Cafe,Italian,242 Columbus Ave,rigatoni,104383,2026-08-18,TOSCA CAFE
+Marina,Isa,French,3324 Steiner St,steak,96588,2025-06-06,ISA
+Inner Sunset,Yummy Yummy,Vietnamese,1015 Irving St,pho,29401,2026-03-25,YUMMY YUMMY VIETNAMESE RESTAUR
+Mission District,Lazy Bear,Modern American,3416 19th St,salad,80109,2024-11-19,LAZY BEAR
+North Beach,Sodini’s,Italian,510 Green St,rigatoni,63121,2026-08-27,SODINI'S RESTAURANT
+Marina,Home Plate,Brunch,2150 Lombard St,pancakes,94288,2024-08-28,HOME PLATE
+Inner Sunset,New Eritrea,Eritrean,907 Irving St,curry,50850,2025-06-10,NEW ERITREA RESTAURANT & BAR
+Mission District,Loló,Mexican,974 Valencia St,tacos,77462,2025-05-28,LOLO VALENCIA
+North Beach,Park Tavern,American,1652 Stockton St,chicken,06735101,2026-03-04,PARK TAVERN ON WASHINGTON SQUARE
+Marina,Wago Sushi,Japanese,2365 Chestnut St,sushi,94040,2026-01-30,WAGO SUSHI
+Inner Sunset,Fiorella,Italian,1240 9th Ave,pizza,109052,2026-02-05,FIORELLA SUNSET
+Mission District,Pancho Villa Taqueria,Mexican,3071 16th St,tacos,17608,2025-06-12,PANCHO VILLA TAQUERIA
+North Beach,Acquolina,Italian,1600 Stockton St,rigatoni,82950,2026-04-02,ACQUOLINA
+Marina,Blackwood,Thai,2150 Chestnut St,noodles,06733991,2024-11-21,BLACKWOOD
+Inner Sunset,Kiki Japanese Restaurant,Japanese,1269 9th Ave,sushi,06735163,2025-02-21,KIKI JAPANESE RESTAURANT
+Mission District,Southern Pacific Brewing,American,620 Treat Ave,burger,67495,2025-02-12,SOUTHERN PACIFIC BREWING
+North Beach,Mo’s Grill,Burgers,1322 Grant Ave,burger,30163,2026-08-21,MO'S GRILL INC
+Marina,Roma Antica,Italian,3242 Scott St,rigatoni,109984,2025-08-29,ROMA ANTICA
+Inner Sunset,Manna,Korean,845 Irving St,noodles,65382,2026-09-01,MANNA
+Mission District,Craftsman and Wolves,Bakery,746 Valencia St,croissant,68894,2025-02-10,CRAFTSMAN AND WOLVES VALENCIA
+North Beach,Caffè Trieste,Café,601 Vallejo St,croissant,1932,2025-08-05,CAFFE TRIESTE
+Marina,Wilder,American,3154 Fillmore St,burger,105576,2026-06-26,WILDER
+Inner Sunset,Chang’s Kitchen,Chinese,1030 Irving St,dumplings,78275,2025-04-01,CHANG'S KITCHEN
+Mission District,Piglet & Co,Taiwanese,2170 Mission St,chicken,118093,2024-09-25,PIGLET & CO.
+North Beach,Yarsa Nepalese Cuisine,Nepalese,1310 Grant Ave,curry,103413,2026-08-25,YARSA NEPALESE CUISINE
+Marina,Cracked & Battered,Brunch,2240 Chestnut St,chicken,102984,2024-08-21,CRACKED & BATTERED
+Inner Sunset,Perilla,Vietnamese,836 Irving St,pho,79821,2025-04-16,PERILLA VIETNAMESE CUISINE
+Mission District,Good Good Culture Club,Southeast Asian,3560 18th St,chicken,102525,2026-07-08,GOOD GOOD CULTURE CLUB
+North Beach,Caffè Sport,Italian,574 Green St,rigatoni,88091,2026-07-15,CAFFE SPORT
+Marina,Balboa Cafe,American,3199 Fillmore St,burger,28568,2026-01-13,BALBOA CAFE
+Inner Sunset,Art’s Cafe,Brunch,747 Irving St,pancakes,107913,2025-05-20,ART'S CAFE
+Mission District,Taqueria El Buen Sabor,Mexican,699 Valencia St,tacos,29675,2025-03-04,TAQUERIA EL BUEN SABOR
+North Beach,The Stinking Rose,Italian,430 Columbus Ave,rigatoni,18626,2026-08-19,THE STINKING ROSE A GARLIC RESTAURANT
+Marina,Izzy’s Steaks & Chops,Steakhouse,3345 Steiner St,steak,19162,2026-01-09,IZZYS STEAK & CHOP HOUSE
+Inner Sunset,San Francisco Hometown Creamery,Ice cream,1290 9th Ave,croissant,82337,2025-05-22,SAN FRANCISCO'S HOMETOWN CREAMERY
+Mission District,Prubechu,Chamorro,2224 Mission St,chicken,102517,2025-12-18,PRUBECHU
+North Beach,Ideale,Italian,1309 Grant Ave,rigatoni,06735219,2026-08-27,IDEALE RESTAURANT LLC
+Marina,Ly’s Vietnamese Cuisine,Vietnamese,1779 Lombard St,pho,106626,2026-01-16,LY'S VIETNAMESE CUISINE
+Inner Sunset,Kothai Republic,Thai Korean,1398 9th Ave,noodles,117984,2024-11-07,KOTHAI REPUBLIC
+Mission District,Trick Dog,American,3010 20th St,burger,71149,2025-05-14,TRICK DOG
+North Beach,Flour + Water Pizzeria,Pizza,532 Columbus Ave,pizza,119756,2026-01-15,FLOUR + WATER PIZZERIA
+Marina,Popi’s Oysterette,Seafood,2095 Chestnut St,oysters,118949,2024-08-13,POPI'S OYSTERETTE
+Inner Sunset,Lavash,Persian,511 Irving St,mezze,102299,2025-04-29,LAVASH
+Mission District,Kiku Sushi & Vegetarian Kitchen,Japanese,538 Valencia St,sushi,06761513,2026-07-07,KIKU SUSHI & VEGETARIAN KITCHEN
+North Beach,Tasty Pot,Hot pot,1398 Grant Ave,noodles,06735200,2026-09-02,TASTY POT
+Marina,Mels Drive-In,Diner,2165 Lombard St,burger,18569,2024-10-23,MELS DRIVE IN
+Inner Sunset,Yo También Cantina,Latin American,205 Hugo St,salad,95828,2026-03-27,YO TAMBIEN CANTINA
+Mission District,True Laurel,California,753 Alabama St,salad,92814,2025-05-14,TRUE LAUREL
+North Beach,Osmanthus Dim Sum Lounge,Dim sum,504 Broadway St,dumplings,103666,2026-07-31,OSMANTHUS DIM SUM LOUNGE
+Marina,Lucca Delicatessen,Deli,2120 Chestnut St,sub,2612,2026-03-03,LUCCA DELICATESSEN
+Inner Sunset,Rose Indian Cuisine,Indian,1330 9th Ave,curry,06743779,2026-01-21,Rose Indian Cuisine
+Mission District,Souvla,Greek,758 Valencia St,salad,90008,2025-09-10,SOUVLA
+North Beach,Little Szechuan,Chinese,501 Broadway St,noodles,91615,2026-08-21,LITTLE SZECHUAN
+Marina,Cultivar,California,2379 Chestnut St,salad,84755,2025-03-21,CULTIVAR SAN FRANCISCO
+Inner Sunset,Koo,Japanese,408 Irving St,sushi,A84105,2025-11-18,KOO
+Mission District,Taqueria Vallarta,Mexican,3033 24th St,tacos,A98995,2026-02-17,VALLARTA'S TACO BAR
+North Beach,DJ Sushi,Japanese,450 Broadway St,sushi,85796,2026-08-14,DJ SUSHI INC
+Marina,Sweetgreen,Salads,2040 Chestnut St,salad,118565,2026-03-03,SWEETGREEN
+Inner Sunset,Beanery,Café,1307 9th Ave,croissant,06744137,2025-06-10,BEANERY

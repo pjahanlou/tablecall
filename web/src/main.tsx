@@ -1,0 +1,775 @@
+import { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Search,
+  MapPin,
+  PhoneCall,
+  Heart,
+  ArrowUpRight,
+  ArrowRight,
+  X,
+  ReceiptText,
+  Info,
+  Menu,
+  ChefHat,
+  ChevronRight,
+  Check,
+  ShieldCheck,
+  Utensils,
+  Instagram,
+  PhoneOff,
+  BookOpen,
+} from "lucide-react";
+import {
+  api,
+  guide,
+  base,
+  Data,
+  Place,
+  Receipt,
+  active,
+  when,
+  states,
+  message,
+} from "./api";
+import { Ask, Result } from "./request";
+import "./style.css";
+type Panel =
+  | { name: "how" | "requests" | "privacy" | "reel" | "nav" }
+  | { name: "ask"; place: Place }
+  | { name: "result"; id: string };
+const path = guide ? "/" : location.pathname;
+const tidy = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]/g, " ");
+const read = <T,>(name: string, fallback: T): T => {
+  try {
+    return JSON.parse(localStorage.getItem(name) || "null") ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+function Brand() {
+  return (
+    <a className="brand" href={base} aria-label="Tablecall home">
+      <img src={base + "phone.svg"} alt="" />
+      Tablecall
+    </a>
+  );
+}
+function App() {
+  const [data, setData] = useState<Data>(),
+    [error, setError] = useState(""),
+    [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [q, setQ] = useState(""),
+    [area, setArea] = useState("All areas"),
+    [saved, setSaved] = useState<string[]>(() => read("saved", [])),
+    [onlySaved, setOnlySaved] = useState(false),
+    [limit, setLimit] = useState(12),
+    [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [panel, setPanel] = useState<Panel | undefined>(() =>
+    path === "/privacy"
+      ? { name: "privacy" }
+      : path === "/ig" || path.startsWith("/r/")
+        ? { name: "reel" }
+        : undefined,
+  );
+  const [reel, setReel] = useState(""),
+    [offline, setOffline] = useState(false);
+  const [notice, setNotice] = useState("");
+  const input = useRef<HTMLInputElement>(null),
+    dialog = useRef<HTMLDialogElement>(null);
+  const live = receipts.some(active);
+  async function refresh() {
+    try {
+      const r = await api<Receipt[]>("requests");
+      setReceipts(r);
+      setOffline(false);
+      return r;
+    } catch {
+      setOffline(true);
+    }
+  }
+  async function load() {
+    setError("");
+    try {
+      setData(await api<Data>("bootstrap"));
+      if (!guide) await refresh();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  useEffect(() => {
+    void load();
+    const shortcut = (e: KeyboardEvent) => {
+      if (
+        e.key === "/" &&
+        !dialog.current?.open &&
+        document.activeElement !== input.current
+      ) {
+        e.preventDefault();
+        input.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  useEffect(() => {
+    if (!live && !offline) return;
+    const timer = setInterval(
+      () => {
+        if (!document.hidden) void refresh();
+      },
+      offline ? 10000 : 4000,
+    );
+    return () => clearInterval(timer);
+  }, [live, offline]);
+  useEffect(() => {
+    const d = dialog.current;
+    if (!d) return;
+    if (panel) {
+      if (!d.open) d.showModal();
+      d.scrollTo(0, 0);
+      d.querySelector<HTMLElement>(".close")?.focus({ preventScroll: true });
+      document.body.style.overflow = "hidden";
+    } else {
+      d.close();
+      document.body.style.overflow = "";
+    }
+  }, [panel]);
+  const announce = (text: string) => {
+    setNotice(text);
+    window.setTimeout(() => setNotice(""), 2300);
+  };
+  function favorite(id: string) {
+    const next = saved.includes(id)
+      ? saved.filter((v) => v !== id)
+      : [...saved, id];
+    setSaved(next);
+    try {
+      localStorage.setItem("saved", JSON.stringify(next));
+    } catch {
+      announce("Saved until you close this page.");
+    }
+  }
+  const close = () => {
+    setPanel(undefined);
+    if (!guide && location.pathname !== "/") history.replaceState({}, "", "/");
+  };
+  const showRequests = () => {
+    void refresh();
+    setPanel({ name: "requests" });
+  };
+  const all = data?.places || [];
+  const areas = ["All areas", ...new Set(all.map((p) => p.area))];
+  const available = all.filter((p) => p.available).length;
+  const filtered = all.filter(
+    (p) =>
+      (area === areas[0] || p.area === area) &&
+      (!onlySaved || saved.includes(p.id)) &&
+      (!onlyAvailable || p.available) &&
+      tidy(q)
+        .trim()
+        .split(/ +/)
+        .every((v) =>
+          tidy(
+            [p.name, p.area, p.cuisine, p.street, ...p.dishes].join(" "),
+          ).includes(v),
+        ),
+  );
+  function reset() {
+    setQ("");
+    setArea("All areas");
+    setOnlySaved(false);
+    setOnlyAvailable(false);
+    setLimit(12);
+  }
+  const receipt =
+    panel?.name === "result" ? receipts.find((r) => r.id === panel.id) : null;
+  const resultPlace = all.find((p) => p.id === receipt?.place);
+  return (
+    <>
+      <header className="wrap">
+        <Brand />
+        <nav>
+          <button className="how" onClick={() => setPanel({ name: "how" })}>
+            How it works
+          </button>
+          <button
+            className="history pill"
+            onClick={guide ? () => setPanel({ name: "privacy" }) : showRequests}
+          >
+            {guide ? <ShieldCheck size={18} /> : <ReceiptText size={18} />}
+            {guide ? "Privacy" : "My requests"}{" "}
+            {live && <span className="pulse" aria-label="Active" />}
+          </button>
+          <button
+            className="hamburger"
+            aria-label="More options"
+            onClick={() => setPanel({ name: "nav" })}
+          >
+            <Menu />
+          </button>
+        </nav>
+      </header>
+      <main className="wrap">
+        <section className="hero">
+          <div className="pitch">
+            <div className="eyebrow">
+              <MapPin size={15} strokeWidth={2.5} /> San Francisco
+            </div>
+            <h1>
+              Food allergies?
+              <br />
+              <em>{available ? "We’ll call ahead." : "Ask the kitchen."}</em>
+            </h1>
+            <p>
+              {available
+                ? "Choose a restaurant. We’ll ask staff about ingredients and cross-contact, and show you what they said."
+                : "Choose a restaurant and build a list of questions about ingredients and cross-contact."}
+            </p>
+          </div>
+          <img
+            className="phone"
+            src={base + "art/phone.webp"}
+            alt="A red rotary phone with a spaghetti cord wrapped around a fork"
+          />
+        </section>
+        <section className="directory" aria-label="Restaurant directory">
+          <div className="search">
+            <Search size={23} />
+            <input
+              ref={input}
+              type="search"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setLimit(12);
+              }}
+              placeholder="Search restaurants or cuisines"
+              aria-label="Search restaurants or cuisines"
+            />
+            {q ? (
+              <button
+                className="tiny"
+                aria-label="Clear search"
+                onClick={() => {
+                  setQ("");
+                  input.current?.focus();
+                }}
+              >
+                <X size={20} />
+              </button>
+            ) : (
+              <kbd>/</kbd>
+            )}
+          </div>
+          <div className="filters" role="group" aria-label="Filter restaurants">
+            {areas.map((a) => (
+              <button
+                key={a}
+                aria-pressed={a === area}
+                className="pill"
+                onClick={() => {
+                  setArea(a);
+                  setLimit(12);
+                }}
+              >
+                {a}
+              </button>
+            ))}
+            {available > 0 && (
+              <button
+                className="pill"
+                aria-pressed={onlyAvailable}
+                onClick={() => setOnlyAvailable(!onlyAvailable)}
+              >
+                <PhoneCall size={16} /> Taking calls
+              </button>
+            )}
+            <button
+              className="pill saved"
+              aria-pressed={onlySaved}
+              onClick={() => setOnlySaved(!onlySaved)}
+            >
+              <Heart size={17} fill={onlySaved ? "currentColor" : "none"} />{" "}
+              Saved{saved.length > 0 ? " (" + saved.length + ")" : ""}
+            </button>
+          </div>
+          {data && (
+            <>
+              <div className="count">
+                <h2 aria-live="polite">
+                  {filtered.length}{" "}
+                  {filtered.length === 1 ? "restaurant" : "restaurants"}
+                </h2>
+                <button
+                  className="text muted"
+                  onClick={() => setPanel({ name: "how" })}
+                >
+                  <Info size={15} />
+                  {available
+                    ? available + " taking calls"
+                    : guide
+                      ? "Question guide only"
+                      : "Calls not yet available"}
+                </button>
+              </div>
+              <div className="grid">
+                {filtered.slice(0, limit).map((p) => (
+                  <article key={p.id} className="card">
+                    <button
+                      className="restaurant"
+                      onClick={() => setPanel({ name: "ask", place: p })}
+                    >
+                      <div className="picture">
+                        <img
+                          width="504"
+                          height="333"
+                          src={base + "art/" + p.art + ".webp"}
+                          alt=""
+                          loading="lazy"
+                        />
+                        {p.available && (
+                          <span className="open">
+                            <PhoneCall size={13} />
+                            Taking calls
+                          </span>
+                        )}
+                      </div>
+                      <div className="desc">
+                        <div>
+                          <h3>{p.name}</h3>
+                          <p>
+                            {p.cuisine} <span>·</span> {p.area}
+                          </p>
+                        </div>
+                        <ArrowUpRight size={19} />
+                      </div>
+                    </button>
+                    <button
+                      className="like"
+                      aria-label={"Save " + p.name + ", " + p.area}
+                      aria-pressed={saved.includes(p.id)}
+                      onClick={() => favorite(p.id)}
+                    >
+                      <Heart
+                        size={18}
+                        fill={saved.includes(p.id) ? "currentColor" : "none"}
+                      />
+                    </button>
+                  </article>
+                ))}
+              </div>
+              {filtered.length === 0 && (
+                <div className="empty">
+                  <Utensils />
+                  <h3>
+                    {onlySaved && !saved.length
+                      ? "No favorites yet"
+                      : "No matches here"}
+                  </h3>
+                  <p>
+                    {onlySaved && !saved.length
+                      ? "Tap the heart on any restaurant to keep it here."
+                      : "Try a different name, cuisine or neighborhood."}
+                  </p>
+                  <button className="pill" onClick={reset}>
+                    Show all restaurants
+                  </button>
+                </div>
+              )}
+              {limit < filtered.length && (
+                <button
+                  className="more pill"
+                  onClick={() => setLimit(limit + 12)}
+                >
+                  Show more restaurants{" "}
+                  <span>({filtered.length - limit} left)</span>
+                </button>
+              )}
+              <p className="fine disclaimer">
+                Directory based on a{" "}
+                <a
+                  href="https://data.sf.gov/d/tvy3-wexg"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  September 2026 SF public data snapshot
+                </a>
+                . Food photos illustrate cuisines, not restaurant dishes. Check
+                locations before visiting. A staff reply can’t guarantee safety.
+                Always confirm with the kitchen when ordering.
+              </p>
+            </>
+          )}
+          {!data && (
+            <div className="empty" role="status">
+              {error ? (
+                <>
+                  <p>{error}</p>
+                  <button className="pill" onClick={load}>
+                    Try again
+                  </button>
+                </>
+              ) : (
+                <>Finding restaurants…</>
+              )}
+            </div>
+          )}
+        </section>
+      </main>
+      <footer className="wrap">
+        <Brand />
+        <button onClick={() => setPanel({ name: "how" })}>How it works</button>
+        <button onClick={() => setPanel({ name: "privacy" })}>Privacy</button>
+        {!guide && (
+          <button onClick={() => setPanel({ name: "reel" })}>
+            <Instagram size={15} />
+            {reel ? "Reel · " + reel : "Reel code"}
+          </button>
+        )}
+      </footer>
+      <dialog
+        ref={dialog}
+        aria-label="Tablecall"
+        onCancel={(e) => {
+          e.preventDefault();
+          close();
+        }}
+        onClick={(e) => {
+          if (e.target === dialog.current) {
+            const b = dialog.current.getBoundingClientRect();
+            if (
+              e.clientX < b.left ||
+              e.clientX > b.right ||
+              e.clientY < b.top ||
+              e.clientY > b.bottom
+            )
+              close();
+          }
+        }}
+      >
+        <div className="sheet">
+          <div className="tool">
+            <button aria-label="Close" className="close tiny" onClick={close}>
+              <X size={21} />
+            </button>
+          </div>
+          {panel?.name === "ask" && data && (
+            <Ask
+              key={panel.place.id}
+              p={panel.place}
+              allergens={data.allergens}
+              code={reel}
+              onSuccess={(r) => {
+                setReceipts((list) => [
+                  r,
+                  ...list.filter((old) => old.id !== r.id),
+                ]);
+                setPanel({ name: "result", id: r.id });
+                void load();
+              }}
+              onUncertain={showRequests}
+            />
+          )}
+          {panel?.name === "result" && receipt && resultPlace && (
+            <Result
+              r={receipt}
+              p={resultPlace}
+              onBack={showRequests}
+              refresh={refresh}
+              offline={offline}
+            />
+          )}
+          {panel?.name === "result" && !receipt && (
+            <>
+              <h2>Request removed</h2>
+              <button className="primary" onClick={showRequests}>
+                My requests
+              </button>
+            </>
+          )}
+          {panel?.name === "requests" && (
+            <>
+              <div className="eyebrow">
+                <ReceiptText size={16} />
+                Private to this browser
+              </div>
+              <h2>My requests</h2>
+              <p>
+                Call updates and replies stay here for 7 days. Clearing cookies
+                removes your access.
+              </p>
+              {offline && (
+                <p className="warning" role="alert">
+                  Updates paused. Reconnecting…
+                </p>
+              )}
+              {receipts.map((r) => (
+                <button
+                  key={r.id}
+                  className="row"
+                  onClick={() => setPanel({ name: "result", id: r.id })}
+                >
+                  <div>
+                    <small>{when(r.created)}</small>
+                    <h3>{all.find((p) => p.id === r.place)?.name}</h3>
+                    <span>{states[r.status]}</span>
+                  </div>
+                  <ChevronRight />
+                </button>
+              ))}
+              {!offline && !receipts.length && (
+                <div className="empty">
+                  <PhoneCall />
+                  <h3>No requests yet</h3>
+                  <p>
+                    Choose a restaurant to prepare your first questions. You’ll
+                    review them before any call.
+                  </p>
+                  <button className="primary" onClick={close}>
+                    Find a restaurant <ArrowRight size={19} />
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+          {panel?.name === "how" && (
+            <>
+              <div className="eyebrow">Tablecall in a minute</div>
+              <h2>How it works</h2>
+              {guide ? (
+                <>
+                  <Step icon={<ChefHat />} title="Choose a place">
+                    This public project guide helps you prepare questions. It
+                    can’t place calls or collect replies.
+                  </Step>
+                  <Step icon={<BookOpen />} title="Write your list">
+                    Pick the allergy, choose a dish or the whole kitchen and
+                    review your questions. Copy them to use with staff.
+                  </Step>
+                </>
+              ) : (
+                <>
+                  <Step icon={<ChefHat />} title="Pick a kitchen">
+                    Search by name or cuisine. Directory listings are leads, not
+                    endorsements. Only restaurants that agree to calls can
+                    receive one.
+                  </Step>
+                  <Step icon={<BookOpen />} title="Make it specific">
+                    Choose the allergy and a dish or the whole kitchen. Review
+                    the exact questions. Copy them for yourself or request one
+                    automated call where available.
+                  </Step>
+                  <Step icon={<PhoneCall />} title="Hear what staff said">
+                    We identify ourselves and ask permission before
+                    transcribing. We read answers back. Your private request
+                    shows confirmed wording, gaps and the reported staff role.
+                  </Step>
+                  <Step icon={<PhoneOff />} title="If nobody answers">
+                    We show “No answer” with each question left open. If staff
+                    are unsure or a readback fails, you’ll see “More to
+                    confirm.” We won’t keep calling.
+                  </Step>
+                </>
+              )}
+              <p className="warning">
+                No answer guarantees safety. Recipes, suppliers and kitchen
+                practices change. Always discuss your allergy again when
+                ordering.
+              </p>
+              <button className="primary" onClick={close}>
+                Got it
+              </button>
+            </>
+          )}
+          {panel?.name === "privacy" && (
+            <>
+              <div className="eyebrow">
+                <ShieldCheck size={16} />
+                Your information
+              </div>
+              <h2>Privacy</h2>
+              {guide ? (
+                <>
+                  <h3>On this device</h3>
+                  <p>
+                    Search, allergy selections and questions stay in this
+                    browser. Favorites are saved here until you remove them. If
+                    you copy questions, other apps may be able to read your
+                    clipboard.
+                  </p>
+                  <p>
+                    GitHub Pages serves the guide and can log page and file
+                    requests. Map and source links open external sites. The
+                    guide doesn’t call restaurants or collect responses.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h3>Before a call</h3>
+                  <p>
+                    Search runs on this device. Favorites stay in this browser.
+                    To preview questions, your choices go to our server without
+                    being saved. Please leave out names, contact details and
+                    medical history.
+                  </p>
+                  <h3>If you request a call</h3>
+                  <p>
+                    We send only the restaurant, food and allergy questions to
+                    Twilio for the call. We ask staff to agree by keypad before
+                    processing speech. Twilio and its speech providers process
+                    replies. We don’t record audio. Twilio may retain service
+                    records under its policies.
+                  </p>
+                  <h3>Private results</h3>
+                  <p>
+                    A first-party cookie gives this browser access. Anyone using
+                    it can see requests. We encrypt question and reply content
+                    and delete requests after seven days. Delete a finished
+                    request earlier in My requests. We retain billing totals and
+                    short-lived limits to prevent unwanted calls.
+                  </p>
+                  <h3>Optional attribution</h3>
+                  <p>
+                    Entering a Reel code lets us count visits and request
+                    outcomes for that video in aggregate. No allergy details or
+                    request identifiers go to Instagram. No ad pixels. Codes
+                    last for this page session.
+                  </p>
+                </>
+              )}
+              <button className="primary" onClick={close}>
+                Close
+              </button>
+            </>
+          )}
+          {panel?.name === "nav" && (
+            <>
+              <h2>Tablecall</h2>
+              {(
+                [
+                  ["how", "How it works"],
+                  ["privacy", "Privacy"],
+                  ["reel", "Reel code"],
+                ] as const
+              )
+                .filter(([name]) => !guide || name !== "reel")
+                .map(([name, label]) => (
+                  <button
+                    key={name}
+                    className="row"
+                    onClick={() => setPanel({ name })}
+                  >
+                    {label}
+                    <ChevronRight />
+                  </button>
+                ))}
+            </>
+          )}
+          {panel?.name === "reel" && (
+            <Reel
+              code={reel}
+              done={(v) => {
+                setReel(v);
+                close();
+                announce(
+                  v ? "Thanks for supporting Tablecall!" : "Code cleared.",
+                );
+              }}
+              skip={close}
+            />
+          )}
+        </div>
+      </dialog>
+      <div className={"toast " + (notice ? "visible" : "")} role="status">
+        {notice}
+      </div>
+    </>
+  );
+}
+function Step({
+  icon,
+  title,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="step">
+      {icon}
+      <div>
+        <h3>{title}</h3>
+        <p>{children}</p>
+      </div>
+    </div>
+  );
+}
+function Reel({
+  code,
+  done,
+  skip,
+}: {
+  code: string;
+  done: (s: string) => void;
+  skip: () => void;
+}) {
+  const [value, set] = useState(code || path.split("/")[2] || ""),
+    [err, error] = useState("");
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const clean = value.trim().toLowerCase();
+        try {
+          await api("reel/" + encodeURIComponent(clean), {});
+          done(clean);
+        } catch (e) {
+          error(message(e));
+        }
+      }}
+    >
+      <div className="eyebrow">
+        <Instagram size={16} />
+        Tablecall on Instagram
+      </div>
+      <h2>Seen a Reel?</h2>
+      <p>
+        Add its code so we can count visits and requests from that video. It’s
+        optional. We never share allergy details with Instagram.
+      </p>
+      <label className="block" htmlFor="code">
+        Reel code
+      </label>
+      <input
+        className="input"
+        id="code"
+        value={value}
+        placeholder="Enter code"
+        required
+        maxLength={24}
+        onChange={(e) => set(e.target.value)}
+      />
+      {err && <p role="alert">{err}</p>}
+      <button className="primary">
+        <Check size={19} />
+        Use code
+      </button>
+      <button
+        type="button"
+        className="subtle"
+        onClick={() => (code ? done("") : skip())}
+      >
+        {code ? "Remove code" : "Skip and browse"}
+      </button>
+    </form>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

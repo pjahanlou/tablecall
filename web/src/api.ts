@@ -1,0 +1,153 @@
+export const base = import.meta.env.BASE_URL;
+export const guide = import.meta.env.MODE === "guide";
+type Directory = Data & { dish: Question[]; kitchen: Question[] };
+let directory: Directory;
+export function buildList(choice: {
+  dish: string;
+  allergens: string[];
+  topics: string[];
+}) {
+  const words = choice.allergens.map((a) => a.toLowerCase());
+  const allergens =
+    words.length === 1
+      ? words[0]
+      : words.slice(0, -1).join(", ") + " or " + words[words.length - 1];
+  const items = choice.dish ? directory.dish : directory.kitchen;
+  return items
+    .filter((q) => choice.topics.includes(q.topic))
+    .map((q) => ({
+      ...q,
+      question: q.question
+        .replaceAll("allergylist", allergens)
+        .replaceAll("DISHNAME", () => choice.dish),
+    }));
+}
+export type Place = {
+  id: string;
+  inspected: string;
+  record: string;
+  name: string;
+  street: string;
+  area: string;
+  art: string;
+  cuisine: string;
+  dishes: string[];
+  verified: number | null;
+  available: number | null;
+};
+export type Data = { places: Place[]; allergens: string[] };
+export type Question = {
+  question: string;
+  topic: string;
+  reason?: string;
+  text?: string;
+  confirmed?: number;
+  unclear?: boolean;
+};
+export type Review = {
+  token: string | null;
+  questions: Question[];
+  reason?: string;
+  source?: string;
+  number?: string;
+  verified?: number;
+  due?: number;
+};
+export type Receipt = Review & {
+  id: string;
+  place: string;
+  status: string;
+  role?: string;
+  consent?: number;
+  started?: number;
+  changed: number;
+  expires: number;
+  created: number;
+  allergens: string[];
+  dish: string;
+  reference?: string;
+  provider_status?: string;
+};
+export const topics: Record<string, string> = {
+  ingredients: "Ingredients & hidden sources",
+  accommodations: "Changes the kitchen can make",
+  cross_contact: "Cross-contact on shared surfaces",
+  fryer: "Shared fryers & cooking oil",
+};
+export const states: Record<string, string> = {
+  queued: "Call scheduled",
+  dialing: "Placing the call",
+  ringing: "Calling the restaurant",
+  talking: "On the line",
+  cancelled: "Call cancelled",
+  answered: "Staff replied",
+  inconclusive: "More to confirm",
+  declined: "Staff declined",
+  unanswered: "No answer",
+  failed: "Call not confirmed",
+};
+export const active = (r: Receipt) =>
+  ["queued", "dialing", "ringing", "talking"].includes(r.status);
+export const when = (time?: number) =>
+  time
+    ? new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/Los_Angeles",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      }).format(time * 1000)
+    : "";
+export const date = (time?: number) =>
+  time
+    ? new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/Los_Angeles",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }).format(time * 1000)
+    : "";
+export const tel = (str?: string) =>
+  str?.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+export const maps = (p: Place) =>
+  "https://www.google.com/maps/search/?api=1&query=" +
+  encodeURIComponent([p.name, p.street, "San Francisco CA"].join(", "));
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  if (guide) {
+    if (path === "bootstrap") {
+      const res = await fetch(base + "directory.json");
+      if (!res.ok) throw Error("Directory unavailable. Please refresh.");
+      directory = await res.json();
+      return directory as T;
+    }
+    if (path === "review")
+      return {
+        questions: buildList(body as Parameters<typeof buildList>[0]),
+        token: null,
+        reason: "The public guide only prepares questions.",
+      } as T;
+    throw Error("This guide works on your device only.");
+  }
+  const response = await fetch("/api/" + path, {
+    ...(body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Tablecall": "1" },
+          body: JSON.stringify(body),
+        }),
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok)
+    throw Error(
+      (await response.json().catch(() => null))?.detail ||
+        "Connection interrupted. Please try again.",
+    );
+  return response.json();
+}
+export function message(e: unknown) {
+  return e instanceof Error && e.name === "Error"
+    ? e.message
+    : "We couldn’t connect. Check your connection and try again.";
+}
