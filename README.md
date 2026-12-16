@@ -1,6 +1,6 @@
 # Tablecall
 
-An allergy-question builder for San Francisco diners. The public project guide helps you prepare specific questions for staff and copy them on your device. It does not place calls or report allergy safety. Always discuss your allergy directly with the kitchen before ordering.
+An allergy-question builder for San Francisco diners. The [public question guide](https://pjahanlou.github.io/tablecall/) helps you prepare specific questions for staff and copy them on your device. It does not place calls or report allergy safety. Always discuss your allergy directly with the kitchen before ordering.
 
 ## Project guide
 
@@ -14,7 +14,7 @@ ops/build-guide.sh
 pytest -q tests/test_guide.py
 ```
 
-The tests require Chromium. Set CHROMIUM to its executable if it isn't /usr/bin/chromium. The generated web/guide directory is for the /tablecall/ path and contains no server credentials, call history or restaurant numbers. The guide is a separate build from the phone service. Favorites stay in browser storage. Choices are processed on device in the guide.
+The tests require Chromium. Set CHROMIUM to its executable if it isn't /usr/bin/chromium. The generated web/guide directory is for the /tablecall/ path and contains no server credentials, call history or restaurant numbers. The guide is a separate build from the phone service. Favorites stay in browser storage. Choices are processed on device in the guide. Reuse choices in one tab, copy a list or show the kitchen a large-text card. Run `python -m ops.offline /tmp/Tablecall.html` with the environment activated for the single-file edition.
 
 ## Directory provenance
 
@@ -47,6 +47,8 @@ python -m ops.service
 The default port is 3000. Check /health for the worker and directory size. To edit the UI with live refresh, run `npm run dev --prefix web` in a second terminal. The editor proxy expects the Python server on port 3000. To test unattended drafting, start the Python service with `STUDIO_ENABLED=yes`. Enable the read-only /studio dashboard by setting STUDIO_PASSWORD to a long random value in the service environment. Sign in as studio. Never use real credentials or customer data in tests.
 
 [Operations and live checks](docs/OPERATIONS.md) cover deployment, consent, provider access, evidence, monitoring and shutdown. [Pilot measurement](docs/PILOT.md) describes costs, attribution and decision criteria.
+
+[Restaurant invitations](docs/RESTAURANTS.md) describe one-call authorization and withdrawal. [Studio production](docs/STUDIO.md) explains the creative library, synthetic narration, data limits and quality checks. The cloud setup script needs no live account credentials.
 
 ### Boundaries
 

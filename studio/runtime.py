@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from tablecall.calls import origin
 from tablecall.store import DAY, SF, Store
 
-from .instagram import Instagram, Problem, configured, setting
+from .instagram import Instagram, Problem, configured, read_setting, setting
 from .library import plan
 
 
@@ -32,6 +32,9 @@ def history(store):
                 for k in (
                     "visit",
                     "review",
+                    "copy",
+                    "share",
+                    "card",
                     "offer",
                     "submitted",
                     "response",
@@ -41,6 +44,7 @@ def history(store):
                     "declined",
                     "failed",
                     "delivered",
+                    "complete_opened",
                 )
             }
             if r["published"]
@@ -48,7 +52,10 @@ def history(store):
         )
         if r["events"] and not (r["events"]["offer"] or r["events"]["submitted"]):
             # No known opportunity to request a call. Do not count a provider outage as conversion failure.
-            for kind in set(r["events"]) - {"review", "offer", "visit"}:
+            for kind in set(r["events"]) - {"review", "offer", "visit", "card", "copy", "share"}:
+                r["events"][kind] = None
+        if r["events"] and r["plan"].get("version", 1) < 2:
+            for kind in ("card", "copy", "share", "complete_opened"):
                 r["events"][kind] = None
     return rows
 
@@ -104,6 +111,40 @@ def publishing():
     )
 
 
+def due_for_insights(r, now):
+    if r["state"] != "published" or not r["published"]:
+        return False
+    age = now - r["published"]
+    period = 4 * 3600 if age < DAY * 3 else DAY
+    return 0 <= age <= 30 * DAY and (not r["synced"] or now - r["synced"] >= period)
+
+
+def needs_graph(store, now, launch):
+    """Don't wake the remote account every 45 seconds just to check the local clock."""
+    last = read_setting(store, "studio-identity")
+    if launch or not last or now - int(last) >= 3600:
+        return True
+    local = datetime.fromtimestamp(now, SF)
+    rows = history(store)
+    latest = max([r["published"] or 0 for r in rows] + [0])
+    for r in rows:
+        if r["issue"] and now - r["changed"] < 900:
+            continue
+        if r["state"] in ("sending", "checking") or due_for_insights(r, now):
+            return True
+        if publishing() and (
+            r["state"] == "processing"
+            or (
+                r["state"] == "ready"
+                and r["day"] == local.date().isoformat()
+                and now - latest >= 90 * 60
+                and (local.hour, local.minute) >= ((8, 12, 17)[r["slot"]], 15)
+            )
+        ):
+            return True
+    return False
+
+
 def advance(store, g, r, now):
     k = r["code"]
     state = r["state"]
@@ -155,9 +196,7 @@ def sync(store, g, now, launch=False):
         if r["issue"] and now - r["changed"] < 900:
             continue
         if r["state"] == "published":
-            if now - r["published"] > 30 * DAY:
-                continue
-            if r["synced"] and now - r["synced"] < (3600 * 4 if now - r["published"] < DAY * 3 else DAY):
+            if not due_for_insights(r, now):
                 continue
         elif r["state"] == "ready":
             if not publishing() or r["day"] != today.date().isoformat() or outstanding:
@@ -197,19 +236,24 @@ def tick(store, now=None, launch=False):
     now = now or int(time.time())
     date = datetime.fromtimestamp(now, SF).date()
     day = date.isoformat()
-    g = None
+    available = configured()
     try:
-        if configured():
+        if available and needs_graph(store, now, launch):
             g = Instagram(store, now)
+            setting(store, "studio-identity", str(now))
             sync(store, g, now, launch)
     finally:
         # A provider outage must not stop daily creative production.
-        prepare(store, day)
-    for r in history(store):
-        if r["day"] < (date - timedelta(days=7)).isoformat() and (r["media_until"] or 0) < now:
-            movie(store, r).unlink(missing_ok=True)
-    setting(store, "studio-beat", str(now))
-    setting(store, "studio-status", "Connected" if g else "Draft only · Instagram unavailable")
+        try:
+            prepare(store, day)
+        finally:
+            for r in history(store):
+                if r["day"] < (date - timedelta(days=7)).isoformat() and (r["media_until"] or 0) < now:
+                    movie(store, r).unlink(missing_ok=True)
+            setting(store, "studio-beat", str(now))
+    setting(
+        store, "studio-status", "Instagram identity checked" if available else "Draft only · Instagram unavailable"
+    )
 
 
 def serve():

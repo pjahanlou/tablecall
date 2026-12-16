@@ -29,7 +29,7 @@ def test_calendar():
         assert len({p["format"] for p in batch}) == len({p["style"] for p in batch}) == 3
         assert len({p["hook"] for p in batch}) == 3
         assert len({p["subject"] for p in batch}) == 3
-        assert not {r["plan"]["subject"] for r in rows[-15:]} & {p["subject"] for p in batch}
+        assert not {r["plan"]["subject"] for r in rows[-21:]} & {p["subject"] for p in batch}
         for p in batch:
             assert p["code"].upper() in p["caption"] and "guarantee" in p["caption"]
             rows.append(dict(day=day, code=p["code"], plan=p, state="ready"))
@@ -228,3 +228,108 @@ def test_single_day_informs_retest_without_winner():
     assert len([r for r in batch if r["evidence"]]) == 2
     assert not {p["subject"] for p in batch} & {r["plan"]["subject"] for r in rows}
     assert next(p for p in batch if p["style"] == signal["replicate"])["format"] != rows[2]["plan"]["format"]
+
+
+def test_diagnosis_needs_real_opportunities_and_shifts_one_closing_line():
+    now = int(time.time())
+    rows = []
+    for p in plan(DAY1, []):
+        rows.append(
+            dict(
+                code=p["code"],
+                day=DAY1,
+                state="published",
+                published=now - DAY - 3,
+                synced=now - 2,
+                plan=p,
+                metrics={"reach": 150, "ig_reels_avg_watch_time": 8000},
+                events={
+                    "review": 5,
+                    "offer": 0,
+                    "visit": 5,
+                    "submitted": None,
+                    "response": None,
+                    "delivered": None,
+                },
+            )
+        )
+    result = insights(rows, now)
+    assert result["diagnosis"]["action"] == "card"
+    assert result["suggestion"] is None and "15 previews" in result["diagnosis"]["observation"]
+    batch = plan("2026-12-17", rows)
+    revised = [r for r in batch if r["action"] != "build"]
+    assert len(revised) == 1 and revised[0]["action"] == "card" and len(revised[0]["evidence"]) == 3
+    assert all(r["delivered_per_reached_account"] is None for r in result["reels"])
+    for r in rows:
+        r["events"] = None
+    assert insights(rows, now)["diagnosis"]["action"] is None
+
+
+def test_reel_selection_and_guide_actions_are_opt_in(store):
+    r = ready(store)
+    client = TestClient(create_app(store, False), headers={"X-Tablecall": "1"})
+    client.get("/api/bootstrap")
+    assert client.get("/api/reels").json() == []
+    code = r["code"]
+    rt.update(
+        store,
+        code,
+        state="published",
+        published=int(time.time()),
+        permalink="https://www.instagram.com/reel/test-only/",
+    )
+    public = client.get("/api/reels").json()
+    assert public == [{"code": code, "hook": r["plan"]["hook"]}]
+    url = "/api/reel/" + code
+    assert client.post(url + "/use/card", json={}).status_code == 404
+    assert client.post(url, json={}).is_success
+    for event in ("card", "copy", "share"):
+        assert client.post(url + "/use/" + event, json={}).is_success
+        assert rt.history(store)[0]["events"][event] == 1
+    assert client.post(url + "/use/delivered", json={}).status_code == 404
+    assert rt.history(store)[0]["events"]["delivered"] is None
+
+
+def test_offline_phrases_cover_the_editorial_library():
+    import json
+
+    from studio import narration
+
+    assert set(narration.phrases()) == set(narration.index())
+    assert (
+        json.loads(narration.INDEX.read_text())["sha256"]
+        == hashlib.sha256(narration.AUDIO.read_bytes()).hexdigest()
+    )
+    for p in plan(DAY1, []):
+        samples = narration.voiceover(p, 48000)
+        assert len(samples) == 48000 * 18
+
+
+def test_no_idle_api_polling_and_priority_sync(store, monkeypatch):
+    r = ready(store)
+    ig.setting(store, "studio-identity", str(CLOCK))
+    assert not rt.needs_graph(store, CLOCK + 1, False)
+    assert rt.needs_graph(store, CLOCK + 3600, False)
+    assert rt.needs_graph(store, CLOCK + 1, True)
+    for key, val in {
+        "PUBLISH_ENABLED": "yes",
+        "PUBLIC_ORIGIN": "https://tablecall.invalid",
+        "BIO_LINK_CONFIRMED": "https://tablecall.invalid/ig",
+    }.items():
+        monkeypatch.setenv(key, val)
+    assert rt.needs_graph(store, CLOCK, False)
+    rt.update(store, r["code"], state="published", published=CLOCK, synced=CLOCK)
+    assert not rt.needs_graph(store, CLOCK + 45, False)
+    assert rt.due_for_insights(rt.history(store)[0], CLOCK + 4 * 3600)
+    assert not rt.due_for_insights(rt.history(store)[0], CLOCK + 32 * DAY)
+
+
+def test_account_outage_still_produces_local_drafts(store, monkeypatch):
+    monkeypatch.setattr(rt, "configured", lambda: True)
+    monkeypatch.setattr(rt, "Instagram", lambda *_: (_ for _ in ()).throw(ig.Problem("offline")))
+    monkeypatch.setattr("studio.film.render", lambda *_: "unit-check")
+    with pytest.raises(ig.Problem):
+        rt.tick(store, CLOCK)
+    rows = rt.history(store)
+    assert len(rows) == 3 and all(r["state"] == "ready" for r in rows)
+    assert ig.read_setting(store, "studio-beat") == str(CLOCK)

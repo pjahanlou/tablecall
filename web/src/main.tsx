@@ -1,3 +1,4 @@
+import { Partner } from "./partner";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -689,10 +690,11 @@ function App() {
                   </p>
                   <h3>Optional attribution</h3>
                   <p>
-                    Entering a Reel code lets us count visits and request
-                    outcomes for that video in aggregate. No allergy details or
-                    request identifiers go to Instagram. No ad pixels. Codes
-                    last for this page session.
+                    Choosing a Reel lets us count visits, question previews,
+                    card opens, copying, sharing and request outcomes for that
+                    video in aggregate. No allergy details or request
+                    identifiers go to Instagram. No ad pixels. Codes last for
+                    this page session.
                   </p>
                 </>
               )}
@@ -775,16 +777,29 @@ function Reel({
 }) {
   const [value, set] = useState(code || path.split("/")[2] || ""),
     [err, error] = useState("");
+  const [recent, setRecent] = useState<{ code: string; hook: string }[]>([]);
+  const [pending, wait] = useState(false);
+  useEffect(() => {
+    void api<{ code: string; hook: string }[]>("reels")
+      .then(setRecent)
+      .catch(() => {});
+  }, []);
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
         const clean = value.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9-]{1,23}$/.test(clean)) {
+          error("Check the code on the Reel.");
+          return;
+        }
+        wait(true);
         try {
           await api("reel/" + encodeURIComponent(clean), {});
           done(clean);
         } catch (e) {
           error(message(e));
+          wait(false);
         }
       }}
     >
@@ -794,10 +809,33 @@ function Reel({
       </div>
       <h2>Seen a Reel?</h2>
       <p>
-        Add its code so we can count visits, question previews and requests from
-        that video. It’s optional. We never share allergy details with
-        Instagram.
+        Choose a video or enter its code to help us count visits, question
+        previews, card opens, copies, shares and call outcomes. It’s optional.
+        We never send your choices to Instagram.
       </p>
+      <button type="button" className="text browse" onClick={skip}>
+        Skip and browse <ArrowRight size={16} />
+      </button>
+      {recent.length > 0 && (
+        <fieldset className="recent">
+          <legend>Recent Reels</legend>
+          {recent.map((r) => (
+            <button
+              type="button"
+              className="row"
+              key={r.code}
+              aria-pressed={value.toLowerCase() === r.code}
+              onClick={() => {
+                set(r.code);
+                error("");
+              }}
+            >
+              <span>{r.hook}</span>
+              <small>{r.code.toUpperCase()}</small>
+            </button>
+          ))}
+        </fieldset>
+      )}
       <label className="block" htmlFor="code">
         Reel code
       </label>
@@ -811,18 +849,18 @@ function Reel({
         onChange={(e) => set(e.target.value)}
       />
       {err && <p role="alert">{err}</p>}
-      <button className="primary">
+      <button className="primary" disabled={pending}>
         <Check size={19} />
         Use code
       </button>
-      <button
-        type="button"
-        className="subtle"
-        onClick={() => (code ? done("") : skip())}
-      >
-        {code ? "Remove code" : "Skip and browse"}
-      </button>
+      {code && (
+        <button type="button" className="subtle" onClick={() => done("")}>
+          Remove code
+        </button>
+      )}
     </form>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  !guide && path === "/partner" ? <Partner /> : <App />,
+);

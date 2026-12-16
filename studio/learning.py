@@ -30,7 +30,9 @@ def summarize(row, now):
     return {
         "code": row["code"],
         "day": row["day"],
+        "published": launched,
         "hook": plan["hook"],
+        "action": plan.get("action", "build"),
         "style": plan["style"],
         "format": plan["format"],
         "state": row["state"],
@@ -41,6 +43,13 @@ def summarize(row, now):
         "avg_watch_over_length": watch,
         "opt_in": events,
         "delivered_per_reached_account": ratio(events.get("delivered") if events else None, meta.get("reach")),
+        "complete_opened_per_reached_account": ratio(
+            events.get("complete_opened") if events else None, meta.get("reach")
+        ),
+        "visits_per_reach": ratio(events.get("visit") if events else None, meta.get("reach")),
+        "offers_per_preview": ratio(events.get("offer"), events.get("review")) if events else None,
+        "saves_per_reach": ratio(meta.get("saved"), meta.get("reach")),
+        "shares_per_reach": ratio(meta.get("shares"), meta.get("reach")),
         "mature": bool(
             launched
             and row.get("synced")
@@ -52,9 +61,83 @@ def summarize(row, now):
     }
 
 
+def diagnose(summaries, now):
+    """Use the latest week of sufficiently observed posts to identify a bottleneck to test."""
+    observed = [
+        r
+        for r in summaries
+        if r["state"] == "published"
+        and r["published"]
+        and 0 <= now - r["published"] <= 7 * 86400
+        and r["opt_in"] is not None
+    ]
+    if not observed:
+        return {
+            "observation": "No recent attributed campaign data available.",
+            "test": "Establish a baseline before changing the closing line.",
+            "action": None,
+            "codes": [],
+        }
+
+    def total(kind):
+        counts = [r["opt_in"].get(kind) for r in observed]
+        return sum(counts) if counts and all(x is not None for x in counts) else None
+
+    def finding(observation, test, action=None):
+        return {"observation": observation, "test": test, "action": action, "codes": [r["code"] for r in observed]}
+
+    visits, previews, offers = map(total, ("visit", "review", "offer"))
+    submissions = [r["opt_in"].get("submitted") for r in observed if r["opt_in"].get("offer")]
+    requested = sum(submissions) if submissions and None not in submissions else None
+    if previews is not None and previews >= 8 and offers is not None and offers / previews < 0.2:
+        return finding(
+            f"{previews} previews led to {offers} call offers.",
+            "Check participating locations, calling windows and the spending cap. Test the staff card while call access is limited.",
+            "card",
+        )
+    if requested is not None and requested >= 6:
+        finished = [r["opt_in"].get("response") for r in observed if r["opt_in"].get("offer")]
+        if None not in finished and sum(finished) / requested < 0.4:
+            return finding(
+                f"Only {sum(finished)} of {requested} requests have a confirmed reply so far.",
+                "Check pending calls, missed calls and staff declines before expanding. Try the carry-over feature as a fallback.",
+                "carry",
+            )
+    if visits is not None and visits >= 10 and previews is not None and previews / visits < 0.4:
+        return finding(
+            f"{visits} code visits and {previews} question previews.",
+            "Test a more specific reason to build questions. Inspect the landing page on a phone.",
+            "next",
+        )
+    card, copy, share = map(total, ("card", "copy", "share"))
+    if (
+        previews is not None
+        and previews >= 10
+        and all(v is not None for v in (card, copy, share))
+        and card + copy + share == 0
+    ):
+        return finding(
+            f"{previews} previews with no recorded card, copy or share action.",
+            "Test a closing line that demonstrates how to use the list at dinner. People might also read their questions directly.",
+            "card",
+        )
+    if len(observed) >= 3 and all(r["mature"] for r in observed) and visits is not None and visits <= 2:
+        reached = sum(r["instagram"]["reach"] for r in observed)
+        return finding(
+            f"{visits} optional visits from {len(observed)} clips with {reached} combined reach. Audiences may overlap.",
+            "Test a more concrete use case and check the profile link. People may also skip the code.",
+            "carry",
+        )
+    return finding(
+        "There is no clear point of drop-off in the available counts.",
+        "Keep measuring the full path. These counts may include repeat actions and requests still in progress.",
+    )
+
+
 def insights(rows, now=None):
     now = now or time.time()
     summaries = [summarize(r, now) for r in rows]
+    diagnostic = diagnose(summaries, now)
     groups = defaultdict(list)
     for r in summaries:
         if r["mature"]:
@@ -64,14 +147,17 @@ def insights(rows, now=None):
         if len(group) < 2 or len({r["format"] for r in group}) < 2:
             continue
         earned = [r["delivered_per_reached_account"] for r in group]
+        complete = [r["complete_opened_per_reached_account"] for r in group]
         eligible[style] = {
             "reels": len(group),
             "median_watch_ratio": round(median(r["avg_watch_over_length"] for r in group), 3),
             "median_delivered_per_reach": median(earned) if all(x is not None for x in earned) else None,
+            "median_complete_opened_per_reach": median(complete) if all(x is not None for x in complete) else None,
             "codes": [r["code"] for r in group],
         }
     result = {
         "reels": summaries,
+        "diagnosis": diagnostic,
         "cohorts": eligible,
         "suggestion": None,
         "replicate": None,
@@ -103,23 +189,30 @@ def insights(rows, now=None):
                     reason=f"Small sample. Test {best['style']} and {low['style']} in different formats. Average watch relative to length was {best['avg_watch_over_length']:.0%} vs {low['avg_watch_over_length']:.0%}. No winner yet.",
                 )
     if len(eligible) >= 2:
-        measures = [v["median_delivered_per_reach"] for v in eligible.values()]
-        metric = (
-            "median_delivered_per_reach"
-            if None not in measures
-            and max(measures) > 0
-            and sum(((r["opt_in"] or {}).get("delivered") or 0) for r in summaries if r["mature"]) >= 6
-            else "median_watch_ratio"
-        )
+        metric = "median_watch_ratio"
+        for event in ("complete_opened", "delivered"):
+            candidate = "median_" + event + "_per_reach"
+            measures = [v[candidate] for v in eligible.values()]
+            events = sum(
+                ((r["opt_in"] or {}).get(event) or 0) for r in summaries if r["mature"] and r["style"] in eligible
+            )
+            if None not in measures and max(measures) > 0 and events >= 6:
+                metric = candidate
+                break
         best = max(eligible, key=lambda s: eligible[s][metric])
         worst = min(eligible, key=lambda s: eligible[s][metric])
         gap = eligible[best][metric] - eligible[worst][metric]
         if gap >= (0.05 if metric == "median_watch_ratio" else 0.001):
+            label = {
+                "median_watch_ratio": "median watch time divided by clip length",
+                "median_complete_opened_per_reach": "median opened complete replies per reached account",
+                "median_delivered_per_reach": "median opened replies per reached account",
+            }[metric]
             result.update(
                 suggestion=best,
                 comparator=worst,
                 evidence=eligible[best]["codes"] + eligible[worst]["codes"],
-                reason=f"Retest {best} against {worst}. {metric} was {eligible[best][metric]:.4f} vs {eligible[worst][metric]:.4f}. Topic and time could explain the gap; rotate formats and times before scaling.",
+                reason=f"Retest {best} against {worst}. The {label} was {eligible[best][metric]:.2%} vs {eligible[worst][metric]:.2%}. Rotate formats and times to see if the gap holds.",
             )
         else:
             result["reason"] = "Observed differences too small for a preference. Continue rotating hooks."

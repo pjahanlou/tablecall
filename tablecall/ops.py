@@ -7,38 +7,17 @@ import re
 import time
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlsplit
 
 import httpx
 
-from . import calls
-from .questions import Selection
+from . import calls, partners
 from .store import DAY, PLACES, Store
 
 
 def approve(store, place, number, source, permission, dishes, start, end, days, valid_days=30):
     now = int(time.time())
-    if place not in PLACES:
-        raise ValueError("Unknown directory ID")
-    if (
-        not re.fullmatch(r"\+1(?:415|628)[2-9]\d{6}", number)
-        or "55501" in number
-        or number == os.environ.get("TWILIO_FROM")
-    ):
-        raise ValueError("Only verified local business lines are supported")
-    url = urlsplit(source)
-    if (
-        url.scheme != "https"
-        or not url.hostname
-        or "." not in url.hostname
-        or url.username
-        or url.password
-        or url.query
-        or url.fragment
-    ):
-        raise ValueError("Use the public, canonical HTTPS business page without parameters")
-    if len(permission.strip()) < 12 or len(permission) > 200:
-        raise ValueError("Supply the non-personal consent evidence reference, not any private correspondence")
+    menu = partners.validate(place, number, source, dishes)
+    partners.reference(permission)
 
     def minutes(s):
         t = datetime.strptime(s, "%H:%M")
@@ -53,41 +32,18 @@ def approve(store, place, number, source, permission, dishes, start, end, days, 
         or not 1 <= valid_days <= 30
     ):
         raise ValueError("Use 09:00–20:00 Pacific, at least 10 minutes, weekdays 0-6, expiry 1–30 days")
-    menu = [
-        Selection(place=place, dish=d, scope="dish", allergens=["Peanuts"], topics=["ingredients"]).dish
-        for d in dishes
-    ]
     with store.db(True) as c:
-        if c.execute(
-            "SELECT 1 FROM restaurants WHERE (place=? OR number=?) AND optout=1", (place, number)
-        ).fetchone():
-            raise ValueError("Previous opt-out. Do not dial.")
-        if calls.busy(c, place, now):
-            raise ValueError("Outstanding request or recent call")
-        c.execute(
-            """INSERT INTO restaurants VALUES (?,?,?,?,?,?,?,?,?,0,?)
-         ON CONFLICT(place) DO UPDATE SET number=excluded.number,source=excluded.source,permission=excluded.permission,
-         verified=excluded.verified,expires=excluded.expires,opens=excluded.opens,closes=excluded.closes,
-         days=excluded.days,dishes=excluded.dishes""",
-            (
-                place,
-                number,
-                source,
-                store.pack(permission),
-                now,
-                now + valid_days * DAY,
-                a,
-                b,
-                days,
-                json.dumps(menu),
-            ),
-        )
+        partners.enroll(store, c, place, number, source, permission, now, now + valid_days * DAY, a, b, days, menu)
 
 
 def pause(store, place):
     now = int(time.time())
     with store.db(True) as c:
-        if not c.execute("UPDATE restaurants SET optout=1 WHERE place=?", (place,)).rowcount:
+        invited = c.execute(
+            "UPDATE invitations SET state='withdrawn',replied=? WHERE place=? AND state IN ('pending','accepted','active')",
+            (now, place),
+        ).rowcount
+        if not c.execute("UPDATE restaurants SET optout=1 WHERE place=?", (place,)).rowcount and not invited:
             raise ValueError("Unknown partner")
         c.execute(
             "UPDATE requests SET status='cancelled',changed=? WHERE place=? AND status='queued'", (now, place)
@@ -218,6 +174,19 @@ def main():
         required=True,
         help="I verified the business phone and specific permission to receive automated transcribed allergy calls",
     )
+    cmds.add_parser("invitations")
+    partner = cmds.add_parser("invite")
+    for field in ["place", "number", "source"]:
+        partner.add_argument("--" + field, required=True)
+    partner.add_argument(
+        "--slots", nargs="+", required=True, help="One to five YYYY-MM-DDTHH:MM starts in Pacific time"
+    )
+    partner.add_argument("--dishes", nargs="*", default=[])
+    partner.add_argument("--verified-business-contact", action="store_true", required=True)
+    confirm = cmds.add_parser("activate")
+    confirm.add_argument("--identifier", required=True)
+    confirm.add_argument("--permission", required=True)
+    confirm.add_argument("--verified-business-consent", action="store_true", required=True)
     cmds.add_parser("stop").add_argument("place")
     cmds.add_parser("audit").add_argument("--reconcile", action="store_true")
     args = vars(parser.parse_args())
@@ -227,6 +196,16 @@ def main():
         return
     store = Store()
     cmd = args.pop("command")
+    if cmd == "invite":
+        args.pop("verified_business_contact")
+        print(json.dumps(partners.invite(store, **args), indent=2))
+        return
+    if cmd == "invitations":
+        print(json.dumps(partners.invitation_status(store), indent=2))
+        return
+    if cmd == "activate":
+        args.pop("verified_business_consent")
+        partners.activate(store, **args)
     if cmd == "approve":
         args.pop("verified_business_consent")
         approve(store, **args)
@@ -238,4 +217,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError:
+        raise SystemExit(
+            "Command rejected. Check business details, authorization, current invitation, opt-out status and time windows."
+        ) from None

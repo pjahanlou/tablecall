@@ -152,9 +152,10 @@ def test_consent_scope(live, store):
 def test_receipt_and_delivery(live, store):
     c = live
     key = start(c, store)
+    phrases = ("test keywords peanuts and tree nuts", "test keyword substitute", "test keyword utensils")
     for i in range(3):
         n = 3 + 2 * i
-        turn(c, key, n, "test only phrase")
+        turn(c, key, n, phrases[i])
         assert "text" not in c.get("/api/requests").json()[0]["questions"][i]
         assert turn(c, key, n, "replay").find("Hangup") is not None
         assert hook(c, key, "turn-" + str(n + 1), CallSid="CA" + "9" * 32, Digits="1").find("Hangup") is not None
@@ -163,7 +164,7 @@ def test_receipt_and_delivery(live, store):
     r = res.json()[0]
     assert r["status"] == "answered" and r["role"] == "Kitchen staff"
     assert r["reference"] == SID[-10:]
-    assert all(q["confirmed"] and q["text"] == "test only phrase" for q in r["questions"])
+    assert all(q["confirmed"] and q["text"] == phrases[i] for i, q in enumerate(r["questions"]))
     assert "no-store" in res.headers["Cache-Control"]
     assert SID not in res.text
     assert client(store).get("/api/requests").json() == []
@@ -171,7 +172,7 @@ def test_receipt_and_delivery(live, store):
     assert c.post(f"/api/requests/{key}/seen", json={}).is_success
     assert ops.audit(store)["recent"][0]["result_opened"]
     with store.db() as db:
-        assert b"test only phrase" not in db.execute("SELECT payload FROM requests").fetchone()[0]
+        assert b"test keyword" not in db.execute("SELECT payload FROM requests").fetchone()[0]
     assert c.post(f"/api/requests/{key}/delete", json={}).is_success
     assert not c.get("/api/requests").json()
     assert ops.audit(store)["attempts"] == 1
@@ -407,3 +408,36 @@ def test_timeout_removes_unconfirmed_wording(live, store):
         assert r["status"] == "inconclusive"
         assert "private test input" not in str(store.unpack(r))
         assert store.unpack(r)["questions"][0]["confirmed"]
+
+
+def test_partial_ingredient_answer_is_flagged(live, store):
+    key = start(live, store)
+    for n, phrase in enumerate(["test keyword peanuts", "test keyword substitute", "test keyword surfaces"]):
+        turn(live, key, 3 + 2 * n, phrase)
+        turn(live, key, 4 + 2 * n, "yes")
+    result = live.get("/api/requests").json()[0]
+    assert result["status"] == "inconclusive"
+    first = result["questions"][0]
+    assert first["confirmed"] and first["unclear"] and "every allergy" in first["reason"]
+    assert not result["questions"][1]["unclear"]
+
+
+def test_cookie_authentication(store):
+    c = client(store)
+    name = app.cookie_name()
+    signed = c.cookies.get(name)
+    assert len(signed.split(".")) == 2
+    c.cookies.clear()
+    c.cookies.set(name, store.id() + "." + signed.split(".")[-1])
+    assert c.get("/api/requests").status_code == 401
+    c.cookies.clear()
+    c.get("/api/bootstrap")
+    assert c.cookies.get(name) != signed
+
+
+def test_unspecified_role_and_generic_response():
+    assert "unclear" in calls.role("My manager said so")
+    assert "unclear" in calls.role("I can get the chef")
+    assert calls.role("Kitchen staff") == "Kitchen staff"
+    for topic in PICK["topics"] + ["fryer"]:
+        assert calls.clarification({"topic": topic, "text": "Sounds good to me"}, PICK["allergens"])

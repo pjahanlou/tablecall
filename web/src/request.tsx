@@ -113,10 +113,12 @@ function CopyQuestions({
   r,
   p,
   onCard,
+  code,
 }: {
   r: Review;
   p: Place;
   onCard: () => void;
+  code?: string;
 }) {
   const [copied, setCopied] = useState(false),
     [select, setSelect] = useState(false);
@@ -127,6 +129,12 @@ function CopyQuestions({
     "\n\nHi, could you help with a food allergy question?\n" +
     r.questions.map(({ question }) => question).join("\n") +
     "\nThanks for your help.";
+  const count = (kind: "copy" | "share" | "card") => {
+    if (!guide && code)
+      void api("reel/" + encodeURIComponent(code) + "/use/" + kind, {}).catch(
+        () => {},
+      );
+  };
   return (
     <>
       <button
@@ -135,6 +143,7 @@ function CopyQuestions({
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(text);
+            count("copy");
             setCopied(true);
             setTimeout(() => setCopied(false), 3000);
           } catch {
@@ -154,7 +163,14 @@ function CopyQuestions({
           </>
         )}
       </button>
-      <button type="button" className="subtle" onClick={onCard}>
+      <button
+        type="button"
+        className="subtle"
+        onClick={() => {
+          onCard();
+          count("card");
+        }}
+      >
         <IdCard size={19} />
         Show questions to staff
       </button>
@@ -169,6 +185,7 @@ function CopyQuestions({
                   text,
                   title: "Questions for " + p.name,
                 });
+                count("share");
               } catch (e) {
                 if ((e as Error).name !== "AbortError") setSelect(true);
               }
@@ -558,7 +575,9 @@ export function Ask({
           )}
         </button>
       )}
-      {review && <CopyQuestions r={review} p={p} onCard={() => show(true)} />}
+      {review && (
+        <CopyQuestions r={review} p={p} code={code} onCard={() => show(true)} />
+      )}
     </form>
   );
 }
@@ -702,7 +721,7 @@ export function Result({
               </span>
               {q.unclear && (
                 <p className="caution">
-                  Needs clarification · Check with staff
+                  {q.reason || "Needs clarification · Check with staff"}
                 </p>
               )}
             </>

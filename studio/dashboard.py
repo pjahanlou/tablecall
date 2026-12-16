@@ -55,6 +55,7 @@ def overview(store):
 <section><p class="label">Pacific time &nbsp; / &nbsp; 08:15 · 12:15 · 17:15</p>
 <h1>The daily cut.</h1><p>{h(badge)} &nbsp; · &nbsp; Last worker check &nbsp; {when(stamp)}</p></section>
 <aside><h2>What to try next</h2><p>{h(analysis["reason"])}</p>
+<p>{h(analysis["diagnosis"]["observation"])} {h(analysis["diagnosis"]["test"])}</p>
 <small>{h(analysis["limits"])}</small></aside>"""
     ]
     if not rows:
@@ -77,6 +78,8 @@ def overview(store):
                 f"""<video controls playsinline preload="metadata" aria-label="{h(p["hook"])}" src="/studio/reels/{h(r["code"])}.mp4#t=0.5"></video>"""
             )
         content.append(f"""<h3>{h(p["hook"])}</h3><p>{h(p["rationale"])}</p>""")
+        if p.get("evidence"):
+            content.append("<small>Based on " + h(", ".join(p["evidence"])) + "</small>")
         if r["issue"]:
             content.append("<p class='error'>" + h(r["issue"]) + "</p>")
         if r["permalink"]:
@@ -92,10 +95,14 @@ def overview(store):
         for label, key in (
             ("Code visits", "visit"),
             ("Previews", "review"),
+            ("Cards opened", "card"),
+            ("Copies", "copy"),
+            ("Shares of list", "share"),
             ("Call offers", "offer"),
             ("Requested", "submitted"),
             ("Staff replies", "response"),
             ("Reply opened", "delivered"),
+            ("Complete opened", "complete_opened"),
         ):
             content.append(metric(label, events.get(key)))
         content.append(f"""</div><small>Last insights · {when(r["synced"])}</small>
@@ -103,7 +110,7 @@ def overview(store):
     if day:
         content.append("</div>")
     content.append(
-        """<footer>Dash means unavailable. A reported 0 is an observed zero. Staff replies count requests with at least one confirmed readback. Reply opened counts the first time a browser displays such a result. A provider permalink does not prove public playback.</footer></main></body></html>"""
+        """<footer>A dash means unavailable. A reported 0 is an observed zero. Staff replies have at least one confirmed readback. Reply opened counts the first time a browser displays that result. Complete opened also requires an identified role and a confirmed reply to every question with no flagged ambiguity. A link alone cannot establish public playback.</footer></main></body></html>"""
     )
     return "".join(content)
 

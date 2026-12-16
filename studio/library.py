@@ -1,8 +1,10 @@
 """Approved editorial material only. Never read diner information, restaurant claims or conversations."""
 
 import random
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
+from itertools import permutations
 
 from .learning import insights
 
@@ -25,25 +27,25 @@ SUBJECTS = [
         "fries",
         "Shellfish",
         "What hit the oil before these fries?",
-        "The menu can’t show you the fryer.",
-        "Is shellfish cooked in the same oil?",
+        "The menu might skip the fryer.",
+        "Does this fryer also cook shellfish?",
         "Is a separate fryer available?",
     ),
     Subject(
         "Pesto",
-        "rigatoni",
+        "pesto",
         "Tree nuts",
-        "Pesto isn’t one recipe.",
-        "No nuts on top? Check what went in the blender.",
-        "Which nuts go into the sauce?",
-        "Is the blender shared with other sauces?",
+        "What makes pesto creamy?",
+        "No nuts on top? Check the blender.",
+        "Which nuts go into the pesto?",
+        "What else goes through that blender?",
     ),
     Subject(
         "Tacos",
         "tacos",
         "Peanuts",
-        "Spot the peanuts. Can you?",
-        "Look past the toppings. Ask about the salsa.",
+        "Peanut allergy? Start with the salsa.",
+        "Check the salsa as well as the fillings.",
         "Does the salsa contain peanuts?",
         "How do you clean the blender between batches?",
     ),
@@ -70,7 +72,7 @@ SUBJECTS = [
         "dumplings",
         "Sesame",
         "What’s hiding in the dip?",
-        "The wrapper, filling and sauce each need a question.",
+        "Check the filling and the sauce.",
         "Is sesame oil used in the filling?",
         "What goes into the dipping sauce?",
     ),
@@ -79,7 +81,7 @@ SUBJECTS = [
         "ramen",
         "Eggs",
         "Skip the egg. Check the noodles.",
-        "A change on top doesn’t change the broth.",
+        "Noodles go in before the toppings.",
         "Do the noodles contain egg?",
         "What else cooks in the same water?",
     ),
@@ -124,7 +126,7 @@ SUBJECTS = [
         "salad",
         "Pine nuts",
         "Take the nuts off? Ask this first.",
-        "Find out what’s already been tossed together.",
+        "What’s already been tossed together?",
         "Do you use pine nuts in the dressing?",
         "Can you start over in a clean bowl?",
     ),
@@ -133,7 +135,7 @@ SUBJECTS = [
         "pho",
         "Fish",
         "Who knows what’s in the broth?",
-        "Ask for a check with the person who made it.",
+        "Ask whoever made the stock.",
         "Is fish sauce used in the stock?",
         "Which toppings come premixed?",
     ),
@@ -142,7 +144,7 @@ SUBJECTS = [
         "chicken",
         "Wheat",
         "Crispy coating. Two questions.",
-        "Start with the breading. Follow it to the fryer.",
+        "Check the coating and the fryer.",
         "What flour is used in the coating?",
         "Does the fryer also cook breaded foods?",
     ),
@@ -160,7 +162,7 @@ SUBJECTS = [
         "steak",
         "Milk",
         "Steak and a milk allergy?",
-        "Ask about the finish, right before it leaves the pan.",
+        "Ask about the last step in the pan.",
         "Is the steak basted with butter?",
         "Can you cook it in a clean pan without dairy?",
     ),
@@ -178,7 +180,7 @@ SUBJECTS = [
         "mezze",
         "Sesame",
         "One dip. What’s in the blend?",
-        "Ask about the whole batch before swapping toppings.",
+        "Toppings are only part of the story.",
         "Is there tahini in the hummus?",
         "Which other dips share the blender?",
     ),
@@ -187,9 +189,81 @@ SUBJECTS = [
         "oysters",
         "Shrimp",
         "What’s on the other side of the ice?",
-        "Think about what touches the seafood on display.",
+        "Look at the whole display.",
         "Are shrimp stored next to the oysters?",
         "Do you use separate serving tools?",
+    ),
+    Subject(
+        "Gelato",
+        "gelato",
+        "Pistachios",
+        "Where did that scoop just go?",
+        "Flavors can share a serving tool.",
+        "Is pistachio in this flavor?",
+        "Can you use a clean scoop and fresh tub?",
+    ),
+    Subject(
+        "Lattes",
+        "latte",
+        "Milk",
+        "Oat milk. Same steam wand?",
+        "Check how the drink gets made.",
+        "Can you check the milk carton?",
+        "How do you clean the wand and pitcher?",
+    ),
+    Subject(
+        "Cookies",
+        "cookie",
+        "Peanuts",
+        "What baked on that tray first?",
+        "The tray matters as much as the dough.",
+        "Is peanut butter in this batch?",
+        "Do peanut cookies share the pans?",
+    ),
+    Subject(
+        "Fish and chips",
+        "fillet",
+        "Eggs",
+        "Egg allergy? Check the dip too.",
+        "Ask about the batter and the sauce.",
+        "Does the batter contain egg?",
+        "Is there egg in the tartar sauce?",
+    ),
+    Subject(
+        "Smoothie bowls",
+        "smoothie",
+        "Almonds",
+        "The crunch on top came from where?",
+        "Ask to see the granola label.",
+        "Does the granola have almonds?",
+        "Is almond butter used in this blender?",
+    ),
+    Subject(
+        "Focaccia",
+        "focaccia",
+        "Sesame",
+        "Plain bread. What’s underneath?",
+        "Ask about the bottom of the loaf.",
+        "Do you use sesame in the dough?",
+        "Does it bake beside seeded bread?",
+    ),
+    Subject(
+        "Spring rolls",
+        "summer",
+        "Peanuts",
+        "Is it only in the dipping sauce?",
+        "Check the filling before skipping the dip.",
+        "Are peanuts in the filling?",
+        "Can you use a clean prep board?",
+    ),
+    Subject(
+        "Crème brûlée",
+        "custard",
+        "Tree nuts",
+        "That crisp top tells half the story.",
+        "The custard may be made in batches.",
+        "Are any nuts in the custard?",
+        "Do you share tools with nut desserts?",
     ),
 ]
 FORMATS = ("field", "ticket", "screen")
@@ -214,6 +288,45 @@ IDS = (
     "bread",
     "blend",
     "ice",
+    "scoop",
+    "foam",
+    "bake",
+    "batter",
+    "oats",
+    "loaf",
+    "wrap",
+    "sugar",
+)
+
+# Real planning dilemmas, never customer quotations or accounts of a call.
+PRESSURE = (
+    "Sharing fries? Ask before the basket lands.",
+    "Last to order? Two questions for pesto.",
+    "Group taco order? Check the salsa first.",
+    "Splitting pizza with a milk allergy?",
+    "One pastry left. What shared its tray?",
+    "Dumplings for the table? Check the dip.",
+    "Egg allergy on ramen night?",
+    "Brunch rush? Ask before the first flip.",
+    "Ordering curry for the group?",
+    "Sushi night. Can you share a platter?",
+    "Sesame allergy in the burger line?",
+    "Salad already tossed? Ask this.",
+    "Fish allergy? Check the pho broth.",
+    "Sharing fried chicken? Check the coating.",
+    "Takeout noodles. Did you check the sauce?",
+    "Steak night with a milk allergy?",
+    "Lunch rush? Check more than the mayo.",
+    "Sharing hummus with a sesame allergy?",
+    "Oyster bar. What shares the ice?",
+    "Gelato line moving too fast?",
+    "Milk allergy at a busy café?",
+    "A box of cookies for everyone?",
+    "Fish and chips with an egg allergy?",
+    "Smoothie bowl. Can you skip the crunch?",
+    "Bread for the table? Check the loaf.",
+    "Spring rolls. Can you skip the sauce?",
+    "One dessert to share. What’s inside?",
 )
 
 
@@ -231,10 +344,41 @@ def key_code(day, slot, subject):
 def hook_for(s, style):
     return {
         "curiosity": s.hook,
-        "specific": f"{s.food} + a food allergy?",
+        "specific": f"{s.food} and a food allergy?",
         "checklist": f"Two questions before you order {s.food.lower()}.",
-        "pressure": f"Ordering {s.food.lower()}? Pause here.",
+        "pressure": PRESSURE[SUBJECTS.index(s)],
     }[style]
+
+
+def allocate(options, styles, formats, prior, compare):
+    """Give underused topics a turn. Prefer fresh wording even if a different visual is available."""
+    if len(prior) < 21:
+        unused = [i for i in options if not any(r["plan"]["subject"] == i for r in prior)]
+        return unused[:3], styles[:3]
+    order = [r["plan"] for r in sorted(prior, key=lambda r: r["day"], reverse=True)]
+    past = {(p["subject"], p["style"], p["format"]) for p in order}
+    hooks = {(p["subject"], p["style"]) for p in order[:90]}
+    looks = {(p["subject"], p["format"]) for p in order[:60]}
+    frequency = Counter(p["subject"] for p in order)
+    openers = Counter(p["style"] for p in order[:30])
+    choices = [tuple(styles)] if compare else list(permutations(styles, 3))
+
+    def penalty(i, opener, fmt):
+        return (
+            100000 * int((i, opener, fmt) in past)
+            + 10000 * int((i, opener) in hooks)
+            + 500 * int((i, fmt) in looks)
+            + 20 * frequency[i]
+            + openers[opener]
+        )
+
+    cost = {(i, opener, fmt): penalty(i, opener, fmt) for i in options for opener in styles for fmt in formats}
+
+    def score(item):
+        (a, b, c), (x, y, z) = item
+        return cost[a, x, formats[0]] + cost[b, y, formats[1]] + cost[c, z, formats[2]]
+
+    return min(((trio, words) for trio in permutations(options, 3) for words in choices), key=score)
 
 
 def plan(day, history):
@@ -242,8 +386,7 @@ def plan(day, history):
     report = insights(history)
     rng = random.Random("tablecall:" + day)
     prior = [r for r in history if r["day"] < day]
-    recent = {r["plan"]["subject"] for r in sorted(prior, key=lambda a: a["day"], reverse=True)[:15]}
-    used = {(r["plan"]["subject"], r["plan"]["format"], r["plan"]["style"]) for r in prior}
+    recent = {r["plan"]["subject"] for r in sorted(prior, key=lambda a: a["day"], reverse=True)[:21]}
     formats = list(FORMATS)
     if prior:
         rng.shuffle(formats)
@@ -257,6 +400,7 @@ def plan(day, history):
     if not prior:
         styles = ["curiosity", "pressure", "checklist"]
     leader = report["suggestion"] or report["replicate"]
+    diagnostic = report["diagnosis"]
     if leader and prior:
         comparator = report["comparator"]
         styles.remove(leader)
@@ -268,35 +412,48 @@ def plan(day, history):
             if all(examples.get(k) != formats[i] for i, k in enumerate(styles) if k in (leader, comparator)):
                 break
             formats = formats[1:] + formats[:1]
+    selected, styles = allocate(options, styles, formats, prior, bool(leader))
     for slot, fmt in enumerate(formats):
         style = styles[slot]
-        idx = next((i for i in options if (i, fmt, style) not in used), options[0])
-        options.remove(idx)
+        idx = selected[slot]
         s = SUBJECTS[idx]
         code = key_code(day, slot, idx)
         hook = hook_for(s, style)
+        # Keep both comparison clips on the original CTA. Change only the exploratory slot.
+        compared = style in {leader, report["comparator"]}
+        test = bool(diagnostic["action"] and not compared and (leader or slot == 2))
+        action = diagnostic["action"] if test else "build"
+        prompt = {
+            "build": "Build your own list in Tablecall.",
+            "card": "Make a question card to show staff in Tablecall.",
+            "carry": "Reuse your questions across restaurants in one Tablecall tab.",
+            "next": "Try Tablecall before your next dinner out.",
+        }[action]
         caption = (
-            f"{hook}\n\n{s.reveal}\n\nAsk the kitchen:\n1. {s.first}\n2. {s.second}\n\n"
+            f"{hook}\n\n{s.reveal}\n\nAsk the kitchen\n1. {s.first}\n2. {s.second}\n\n"
             "Always confirm with staff when ordering. An answer can’t guarantee safety.\n\n"
-            f"Build your own list in Tablecall. Link in bio · optional code {code.upper()}.\n"
-            "Illustrative food imagery. No restaurant response is shown.\n#FoodAllergies #SanFranciscoFood #DiningOut"
+            f"{prompt} Link in bio · optional code {code.upper()}.\n"
+            "Illustrative food imagery and synthetic narration. No restaurant response is shown.\n#FoodAllergies #SanFranciscoFood #DiningOut"
         )
         plans.append(
             {
                 "subject": idx,
                 "format": fmt,
                 "style": style,
+                "action": action,
                 "code": code,
                 "hook": hook,
                 "day": day,
                 "slot": slot,
                 "caption": caption,
                 "seconds": 18,
-                "version": 1,
-                "rationale": report["reason"]
-                if (style in {leader, report["comparator"]} or (slot == 0 and not leader))
+                "version": 2,
+                "rationale": diagnostic["observation"] + " " + diagnostic["test"]
+                if test
+                else report["reason"]
+                if (compared or (slot == 0 and not leader))
                 else "Explore a different opening and format.",
-                "evidence": report["evidence"] if style in {leader, report["comparator"]} else [],
+                "evidence": diagnostic["codes"] if test else report["evidence"] if compared else [],
             }
         )
     return plans

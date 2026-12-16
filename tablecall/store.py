@@ -88,6 +88,10 @@ CREATE TABLE IF NOT EXISTS restaurants(
  place TEXT PRIMARY KEY, number TEXT UNIQUE NOT NULL, source TEXT NOT NULL, permission TEXT NOT NULL,
  verified INTEGER NOT NULL, expires INTEGER NOT NULL, opens INTEGER NOT NULL, closes INTEGER NOT NULL,
  days TEXT NOT NULL, optout INTEGER DEFAULT 0, dishes TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS invitations(
+ id TEXT PRIMARY KEY, proof TEXT UNIQUE NOT NULL, place TEXT NOT NULL, phone_hash TEXT NOT NULL,
+ created INTEGER NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL, replied INTEGER, payload BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS suppressed(key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS requests(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, place TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL,
  changed INTEGER NOT NULL, due INTEGER NOT NULL, payload BLOB NOT NULL, confirmation TEXT UNIQUE NOT NULL,
@@ -193,6 +197,7 @@ class Store:
 
         with self.db(True) as c:
             c.execute("DELETE FROM requests WHERE created<=?", (now - TTL,))
+            c.execute("DELETE FROM invitations WHERE expires<=?", (now - TTL,))
             c.execute("DELETE FROM throttles WHERE expire<=?", (now,))
             expired = c.execute(
                 """SELECT * FROM requests WHERE (status='queued' AND due<?)

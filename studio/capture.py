@@ -1,5 +1,6 @@
 """Capture just the public question builder in a new, isolated browser. No access to real calls or history."""
 
+import json
 import os
 import socket
 import subprocess
@@ -41,10 +42,23 @@ def capture():
                 )
                 p.set_default_timeout(5000)
                 p.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
+                geometry = {}
+                point = """el=>{
+                  const field=el.closest("fieldset").getBoundingClientRect(),rect=el.getBoundingClientRect()
+                  return [((rect.x-field.x)+rect.width/2)/field.width,((rect.y-field.y)+rect.height/2)/field.height]
+                }"""
                 for code, subject in zip(IDS, SUBJECTS, strict=True):
                     if p.locator("dialog[open]").count():
                         p.keyboard.press("Escape")
                     p.locator("button.restaurant").first.click()
+                    if code == "oil":
+                        p.locator("dialog fieldset").first.screenshot(path=out / "choose.png")
+                        p.locator("dialog fieldset").nth(1).screenshot(path=out / "choose-dish.png")
+                        geometry["dish"] = p.get_by_text("Specific dish", exact=True).evaluate(point)
+                    trigger = p.get_by_text(subject.avoid, exact=True)
+                    if not trigger.count():
+                        trigger = p.locator("dialog fieldset").first.locator(".text")
+                    geometry[code] = {"chip": trigger.evaluate(point)}
                     if not p.get_by_text(subject.avoid, exact=True).count():
                         p.locator("dialog fieldset").first.locator(".text").click()
                         p.get_by_text(subject.avoid, exact=True).click()
@@ -53,9 +67,24 @@ def capture():
                         p.get_by_text(subject.avoid, exact=True).click()
                     p.get_by_text("Specific dish", exact=True).click()
                     p.fill("#dish", subject.food.lower())
+                    geometry[code]["text"] = p.locator("#dish").evaluate("""el=>{
+                        const field=el.closest("fieldset").getBoundingClientRect(),rect=el.getBoundingClientRect()
+                        const style=getComputedStyle(el)
+                        const ctx=document.createElement("canvas").getContext("2d")
+                        ctx.font=style.fontWeight+" "+style.fontSize+" "+style.fontFamily
+                        const pad=parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth)
+                        const edges=Array.from({length:el.value.length+1},(_,i)=>
+                           (rect.x-field.x+pad+ctx.measureText(el.value.slice(0,i)).width)/field.width)
+                        return {edges, top:(rect.y-field.y)/field.height,bottom:(rect.bottom-field.y)/field.height}
+                    }""")
                     p.locator("fieldset").first.screenshot(path=out / f"{code}-allergy.png")
                     p.locator("fieldset").nth(1).screenshot(path=out / f"{code}-dish.png")
-                    p.locator("fieldset").last.screenshot(path=out / "topics.png")
+                    if code == "oil":
+                        p.locator("fieldset").last.screenshot(path=out / "topics.png")
+                        geometry["fryer"] = p.get_by_label("Shared fryers & cooking oil").evaluate(point)
+                        p.get_by_label("Shared fryers & cooking oil").check()
+                        p.locator("fieldset").last.screenshot(path=out / "fryer-topics.png")
+                (out / "geometry.json").write_text(json.dumps(geometry, indent=2) + "\n")
                 b.close()
         finally:
             server.terminate()

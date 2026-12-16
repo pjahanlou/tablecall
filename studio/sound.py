@@ -5,6 +5,8 @@ import wave
 
 import numpy as np
 
+from .narration import voiceover
+
 RATE = 48000
 TAU = 2 * np.pi
 
@@ -123,7 +125,18 @@ def make_score(plan, path):
     out = np.tanh(out * 1.75)
     out[:480] *= np.linspace(0, 1, 480)[:, None]
     out[-12000:] *= np.linspace(1, 0, 12000)[:, None]
-    data = (out * (27500 / max(abs(out).max(), 0.01))).astype("<i2")
+    out *= 0.84 / max(abs(out).max(), 0.01)
+    speech = voiceover(plan, RATE)
+    if speech is not None:
+        # A quiet instrumental bed rises in the gaps. Keep the words in the center
+        # and duck in advance so a transient never hides the start of a question.
+        power = np.sqrt(np.mean(speech.reshape(-1, RATE // 100) ** 2, axis=1))
+        activity = np.minimum(np.convolve(power, np.ones(19) / 0.55, mode="same"), 1)
+        gain = 0.46 - 0.28 * np.convolve(activity, np.ones(15) / 15, mode="same")
+        out *= np.repeat(gain.astype(np.float32), RATE // 100)[:, None]
+        out += speech[:, None] * 1.36
+        out = np.tanh(out) * 0.94
+    data = (out * 32767).astype("<i2")
     with wave.open(str(path), "wb") as f:
         f.setparams((2, 2, RATE, 0, "NONE", "NONE"))
         f.writeframes(data.tobytes())

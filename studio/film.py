@@ -100,6 +100,39 @@ def progress(d, t, fg):
             d.line((x, 171, x + 118 * min(1, t / 3 - k), 171), fill=fg, width=10)
 
 
+@lru_cache(maxsize=1)
+def positions():
+    return json.loads((ART / "screens" / "geometry.json").read_text())
+
+
+def tap(d, asset, cx, cy, pos, t):
+    if not 0 <= t <= 0.5:
+        return
+    x = cx + (pos[0] - 0.5) * asset.width
+    y = cy + (pos[1] - 0.5) * asset.height
+    r = 14 + ease(t * 2) * 41
+    d.ellipse((x - r, y - r, x + r, y + r), outline=RED, width=max(1, int(10 - 18 * t)))
+    if t < 0.20:
+        d.ellipse((x - 11, y - 11, x + 11, y + 11), fill=RED, outline=PAPER, width=2)
+
+
+def typing(d, tile, cy, geometry, u):
+    txt = geometry["text"]
+    edges = txt["edges"]
+    progress = max(0, min(1, (u - 0.8) / 0.95))
+    current = round(progress * (len(edges) - 1))
+
+    def y(key):
+        return cy + tile.height * (txt[key] - 0.5)
+
+    x = round(510 + tile.width * (edges[current] - 0.5))
+    top, bottom = y("top") + 10, y("bottom") - 10
+    if current + 1 < len(edges):
+        d.rectangle((x, top, 510 + tile.width * 0.48, bottom), fill="#fffefa")
+    if progress < 1 or int(u * 3) % 2 == 0:
+        d.line((x + 1, top + 20, x + 1, bottom - 20), fill=BLUE, width=4)
+
+
 @lru_cache(maxsize=2)
 def backdrop(food, rev):
     photo = art(food, 1080, 1920)
@@ -114,7 +147,12 @@ def end(im, d, p, u):
     ]
     d.rectangle((0, 0, W, H), fill=bg)
     brand(im, ink)
-    block(im, "Build your\nquestion list.", 510, 568, 870, 366, 114, ink, "serif", u + 0.2, shade)
+    heading = {
+        "card": "Show staff\nyour card.",
+        "carry": "Reuse your\nquestions.",
+        "next": "Plan your\nnext dinner.",
+    }.get(p.get("action"), "Build your\nquestion list.")
+    block(im, heading, 510, 568, 870, 366, 114, ink, "serif", u + 0.2, shade)
     center(im, art("phone", 570), 508, 975 + 180 * (1 - ease(u / 0.44)))
     for side in [-1, 1]:
         for j in range(3):
@@ -125,7 +163,9 @@ def end(im, d, p, u):
                 width=10,
             )
     tag(im, "Try Tablecall  /  link in bio", 510, 1290, bg, ink, 47)
-    label(im, "OPTIONAL CODE  " + p["code"].upper(), 510, 1418, 36, ink, "mono")
+    label(im, "OPTIONAL CODE  " + p["code"].upper(), 510, 1400, 36, ink, "mono")
+    if p["format"] == "screen":
+        label(im, "Confirm with staff when ordering.", 510, 1485, 39, ink, "sans")
     return ink
 
 
@@ -156,7 +196,11 @@ def field(im, d, s, p, n, u):
     d.rectangle((0, 0, W, H), fill=PAPER)
     brand(im, BROWN)
     block(im, "One more thing.", 505, 507, 842, 201, 90, RED, "italic", u + 0.32)
-    center(im, art("screens/topics", 770), 513, 888)
+    fryer = s.image in ("fries", "chicken")
+    sheet = art("screens/fryer-topics" if fryer and u >= 0.85 else "screens/topics", 770)
+    center(im, sheet, 513, 888)
+    if fryer:
+        tap(d, sheet, 513, 888, positions()["fryer"], u - 0.69)
     block(im, "Confirm with staff\nwhen you order.", 506, 1320, 840, 298, 85, BROWN, "bold", u - 0.1)
     return BROWN
 
@@ -246,11 +290,18 @@ def screen(im, d, s, p, n, u):
             "serif",
             u + 0.15,
         )
-        asset = art("screens/" + IDS[p["subject"]] + ("-allergy" if n == 1 else "-dish"), 773)
+        sid = IDS[p["subject"]]
+        target = positions()[sid]
+        asset = art("screens/" + sid + ("-allergy" if n == 1 else "-dish"), 773)
+        before = art("screens/choose" if n == 1 else "screens/choose-dish", 773)
+        visible = before if u < 0.67 else asset
         cy = int(915 + 130 * (1 - ease((u + 0.02) / 0.42)))
         box(d, 510, cy + 14, 860, asset.height + 110, 55, BLACK)
         box(d, 510, cy, 860, asset.height + 110, 55, "#fffbf3")
-        center(im, asset, 510, cy)
+        center(im, visible, 510, cy)
+        if n == 2 and u >= 0.67:
+            typing(d, asset, cy, target, u)
+        tap(d, before, 510, cy, target["chip"] if n == 1 else positions()["dish"], u - 0.51)
         tag(im, s.avoid if n == 1 else s.food, 507, 1341, NAVY, LEMON, 55)
         for side in [-1, 1]:
             x = 510 + side * (290 + 12 * math.cos(7 * u))
@@ -388,7 +439,7 @@ def render(p, path):
                 "-movflags",
                 "+faststart",
                 "-af",
-                "lowpass=f=15000,volume=-3dB",
+                "lowpass=f=15000,volume=-1.5dB" if p.get("version", 1) >= 2 else "lowpass=f=15000,volume=-3dB",
                 "-c:a",
                 "aac",
                 "-b:a",

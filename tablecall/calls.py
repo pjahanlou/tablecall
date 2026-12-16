@@ -85,6 +85,7 @@ def reserve(store, now):
             or not r
             or window(r, now) != now
             or p["number"] != r["number"]
+            or p["verified"] != r["verified"]
             or (p["dish"] and p["dish"].casefold() not in [s.casefold() for s in json.loads(r["dishes"])])
             or c.execute(
                 "SELECT 1 FROM attempts WHERE number_hash=? AND created>?",
@@ -212,6 +213,10 @@ def ask(key, p, step, text, keys=False, pause=0):
 
 
 def role(text):
+    if re.search(
+        r"\b(they|their|s?he|her|him|my|our|them|said|says|told|talk to|someone|only|away|busy)\b", text, re.I
+    ):
+        return "Staff · role unclear"
     for word, label in (
         ("chef", "Chef"),
         ("cook", "Cook"),
@@ -259,6 +264,35 @@ def usable(s, confidence):
         )
         and not any(ord(x) < 32 for x in s)
     )
+
+
+def clarification(question, allergens):
+    """Flag obvious gaps. Never turn a missing keyword or a transcript into ingredient facts."""
+    t = question["text"].casefold()
+    if uncertain(t):
+        return "The wording may be uncertain or too brief. Ask staff to clarify."
+    if question["topic"] == "ingredients":
+        # For a multi-allergy question, a reply about one ingredient cannot close the others.
+        words = [a.casefold() for a in allergens]
+
+        def mentioned(word):
+            return re.search(r"\b" + re.escape(word.removesuffix("s")) + r"s?\b", t)
+
+        if not all(mentioned(word) for word in words):
+            return "This reply may not address every allergy. Check each ingredient with staff."
+    elif question["topic"] == "accommodations" and not re.search(
+        r"\b(can|unable|able|without|omit|leave|alternative|swap|instead|substitut\w*|prepare\w*|replace\w*|remove\w*|separate\w*|option\w*|offer\w*)\b",
+        t,
+    ):
+        return "The changes the kitchen can make are still unclear."
+    elif question["topic"] == "cross_contact" and not re.search(
+        r"\b(cross[ -]?(?:contact|contamination)|shared?|separate\w*|clean\w*|wash\w*|saniti[zs]\w*|dedicated|pans?|pots?|surfaces?|utensils?|knives|knife|gloves?|boards?|equipment|grills?|stations?|woks?|fryers?|tools?)\b",
+        t,
+    ):
+        return "Ask how shared equipment is handled. The precautions are unclear."
+    elif question["topic"] == "fryer" and not re.search(r"\b(fry\w*|fried|oil\w*|equipment|baskets?)\b", t):
+        return "Check the fryer and oil separately with staff."
+    return None
 
 
 def outcome(p):
@@ -412,7 +446,7 @@ def handle(store, key, event, form, now=None):
                 if not s:
                     return save("inconclusive", bye("Thanks for your time."))
                 return next_question()
-            q.update(text=s, heard=now, unclear=uncertain(s))
+            q.update(text=s, heard=now)
             lead = ("Let me check I heard you right. ", "I heard, ", "Just to make sure. ", "One last check. ")[
                 p["index"]
             ]
@@ -429,6 +463,10 @@ def handle(store, key, event, form, now=None):
             )
             if yes:
                 q["confirmed"] = now
+                reason = clarification(q, p["allergens"])
+                q["unclear"] = reason is not None
+                if reason:
+                    q["reason"] = reason
             else:
                 q.pop("text", None)
                 q.pop("unclear", None)

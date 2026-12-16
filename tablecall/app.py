@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import calls
+from . import calls, partners
 from .questions import Approval, Preview, Selection, eligible, questions, window
 from .store import ALLERGENS, DONE, PLACES, ROOT, TTL, Store, count
 
@@ -28,9 +28,21 @@ def checked(condition, message="This request is unavailable.", status=400):
         raise HTTPException(status, message)
 
 
+def cookie_name():
+    return "__Host-tablecall" if calls.origin() else "tc"
+
+
+def session_id(store, request):
+    raw = request.cookies.get(cookie_name(), "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{30}\.[a-f0-9]{64}", raw):
+        return None
+    token, signature = raw.split(".")
+    return token if hmac.compare_digest(store.digest("browser", token), signature) else None
+
+
 def visitor(store, request):
-    token = request.cookies.get("tc", "")
-    checked(re.fullmatch("[A-Za-z0-9_-]{30}", token), "Please enable cookies and refresh.", 401)
+    token = session_id(store, request)
+    checked(token, "Please enable cookies and refresh.", 401)
     return store.digest("owner", token)
 
 
@@ -158,6 +170,8 @@ def create_app(store=None, run_worker=True):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(req, exc):
+        if req.url.path == "/api/partner":
+            return JSONResponse({"detail": "Check your private invitation link and try again."}, 422)
         return JSONResponse(
             {
                 "detail": "Please check your selections. Use a short dish name with letters only, no personal details."
@@ -172,12 +186,23 @@ def create_app(store=None, run_worker=True):
         ok = bool(beat and current() - int(beat[0]) < 130) or not run_worker
         return JSONResponse({"worker": ok, "places": len(PLACES)}, 200 if ok else 503)
 
+    @app.post("/api/partner")
+    def invitation(choice: partners.Choice):
+        try:
+            return partners.choose(store, choice, current())
+        except ValueError as err:
+            raise HTTPException(409, str(err)) from None
+
     @app.get("/api/bootstrap")
     def bootstrap(request: Request, response: Response):
-        current_cookie = request.cookies.get("tc", "")
-        session = current_cookie if re.fullmatch("[A-Za-z0-9_-]{30}", current_cookie) else store.id()
+        session = session_id(store, request) or store.id()
         response.set_cookie(
-            "tc", session, httponly=True, secure=bool(calls.origin()), samesite="strict", max_age=TTL * 2
+            cookie_name(),
+            session + "." + store.digest("browser", session),
+            httponly=True,
+            secure=bool(calls.origin()),
+            samesite="strict",
+            max_age=TTL * 2,
         )
         now = current()
         with store.db() as c:
@@ -316,6 +341,8 @@ def create_app(store=None, run_worker=True):
                         q.get("confirmed") for q in store.unpack(row)["questions"]
                     ):
                         count(c, row["campaign"], "delivered")
+                        if row["status"] == "answered":
+                            count(c, row["campaign"], "complete_opened")
             else:
                 raise HTTPException(404)
         return {"ok": True}
@@ -333,6 +360,24 @@ def create_app(store=None, run_worker=True):
         if store.limit("visit" + code + owner, 1, 86400):
             with store.db(True) as c:
                 count(c, code, "visit")
+        return {"ok": True}
+
+    @app.get("/api/reels")
+    def public_reels():
+        # Never offer unreleased artwork, draft names or non-public codes.
+        with store.db() as c:
+            items = c.execute("""SELECT code,plan FROM campaigns WHERE state='published'
+               AND published IS NOT NULL AND permalink IS NOT NULL ORDER BY published DESC LIMIT 6""").fetchall()
+        return [{"code": r["code"], "hook": json.loads(r["plan"])["hook"]} for r in items]
+
+    @app.post("/api/reel/{code}/use/{kind}")
+    def use(code: str, kind: str, request: Request):
+        owner = visitor(store, request)
+        checked(kind in ("copy", "share", "card"), "Unknown event", 404)
+        checked(store.limit("use" + owner, 60, 3600), "Please try later.", 429)
+        with store.db(True) as c:
+            checked(attributed(c, code, owner), "Attribution unavailable.", 404)
+            count(c, code, kind)
         return {"ok": True}
 
     @app.post("/voice/{key}/{event}")
@@ -356,6 +401,7 @@ def create_app(store=None, run_worker=True):
         return FileResponse(store.path / "media" / (job["code"] + ".mp4"), media_type="video/mp4")
 
     @app.get("/")
+    @app.get("/partner")
     @app.get("/ig")
     @app.get("/privacy")
     @app.get("/r/{code}")
